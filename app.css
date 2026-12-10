@@ -800,3 +800,51 @@ html[data-mode="S"] .tmplan .setrow .l{width:100%}
   #printroot .pw{break-inside:avoid}
   @page{margin:14mm}
 }
+
+/* ---------- v1.10 发现文章 ---------- */
+.impcard.alt{background:var(--card);color:var(--ink);border:1px solid var(--line);box-shadow:none;padding:12px 14px;margin-bottom:12px}
+.impcard.alt .ib{background:var(--soft);color:var(--accent);width:40px;height:40px;border-radius:12px}
+.impcard.alt .ib svg{width:21px;height:21px}.impcard.alt .it b{font-size:15px}.impcard.alt .it span{color:var(--muted);opacity:1}
+.sideimp.sidedisc{margin-top:8px;border-style:solid;border-color:var(--line)}.sideimp.sidedisc.on{background:var(--soft);border-color:transparent}
+.dpanel .dlab{font-weight:600;font-size:14px}.dpanel .dlab em{font-style:normal;font-weight:400;font-size:12px;margin-left:4px}
+.dboards{margin-top:8px}.dboards .topic{padding:6px 12px}
+.dboards .topic.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.dqrow{display:flex;gap:8px;margin-top:12px;align-items:center}.dqrow .txt{flex:1;min-width:0}.dqrow .btn{flex:none;white-space:nowrap}
+.dqrow .btn svg{width:17px;height:17px}
+.dai{display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;color:var(--muted);line-height:1.5}
+.dai svg{width:15px;height:15px;flex:none;margin-top:2px;color:var(--gold)}.dai.on{color:var(--ink)}
+.dset{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.dset summary{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--accent);list-style-position:inside}
+.dset[open] summary{margin-bottom:10px}
+.dsrcs{display:grid;gap:8px;margin-bottom:12px}
+.dtog{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:var(--surface);cursor:pointer}
+.dtog input{margin-top:3px;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.dtog span{display:flex;flex-direction:column;min-width:0}.dtog b{font-size:13.5px}.dtog em{font-style:normal;font-size:11.5px;color:var(--muted);line-height:1.45}
+.dtog.dis{opacity:.6;cursor:default}
+.drow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:13px;flex-wrap:wrap}
+.dset .fld .row{gap:8px;flex-wrap:nowrap}.dset .fld .txt{flex:1;min-width:0}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
+.dcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.dmeta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:11.5px;color:var(--muted)}
+.dsrc{display:inline-flex;padding:1px 8px;border-radius:999px;font-weight:600;background:var(--soft);color:var(--accent)}
+.dsrc.wp{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
+.dsrc.web{background:var(--gold-soft);color:var(--gold)}
+.dlv{padding:0 6px;border:1px solid var(--line);border-radius:6px;font-weight:600;color:var(--ink)}
+.dcard h3{margin:2px 0 0;font-size:16px;line-height:1.35;overflow-wrap:anywhere}
+.dzh{font-size:13.5px;color:var(--muted);margin-top:-2px}
+.dsum{margin:2px 0 0;font-size:13.5px;line-height:1.55}
+.dwhy{display:flex;gap:5px;align-items:flex-start;font-size:12.5px;color:var(--gold)}.dwhy svg{width:14px;height:14px;flex:none;margin-top:2px}
+.dacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:6px}.dacts .linkbtn{margin-left:auto;font-size:12.5px}
+.dsteps{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px}
+.dsteps li{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;line-height:1.5}
+.dsteps li i{flex:none;width:18px;height:18px;border-radius:50%;margin-top:2px;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700;border:2px solid var(--line)}
+.dsteps li.run i{border-color:var(--accent);border-top-color:transparent;animation:dspin .8s linear infinite}
+.dsteps li.ok i{background:var(--ok);border-color:var(--ok);color:#FFFFFF}.dsteps li.err i{background:var(--rose);border-color:var(--rose);color:#FFFFFF}
+.dsteps li span{overflow-wrap:anywhere}
+@keyframes dspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dsteps li.run i{animation:none;border-top-color:var(--accent)}}
+.note.dbad{background:color-mix(in srgb,var(--rose) 14%,transparent)}
+.note.dnote{background:var(--soft);font-size:12.5px;margin:0 0 10px}
+html[data-mode="S"] .dgrid{grid-template-columns:1fr;gap:10px}
+html[data-mode="S"] .dcard{padding:12px}
+html[data-mode="S"] .dqrow{flex-wrap:wrap}html[data-mode="S"] .dqrow .txt{flex-basis:100%}html[data-mode="S"] .dqrow .btn{flex:1;justify-content:center}
