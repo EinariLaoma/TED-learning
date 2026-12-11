@@ -148,8 +148,38 @@ async function doInstall() {
 }
 
 /* ---------- AI provider (PWA) ---------- */
-const AI_PRESETS = { deepseek: ["DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat"], qwen: ["通义千问", "openai", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"], anthropic: ["Claude", "anthropic", "https://api.anthropic.com", "claude-haiku-5-5"], custom: ["自定义（OpenAI 兼容）", "openai", "", ""] };
-function aiCfg() { return LS.get("aicfg") || { prov: "deepseek", key: "", base: AI_PRESETS.deepseek[2], model: AI_PRESETS.deepseek[3] }; }
+const AI_PRESETS = { deepseek: ["DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat"], qwen: ["通义千问", "openai", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"], anthropic: ["Claude", "anthropic", "https://api.anthropic.com", "claude-haiku-5-5"], zhipu: ["智谱 GLM", "openai", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"], kimi: ["Kimi（月之暗面）", "openai", "https://api.moonshot.cn/v1", "kimi-k3"], custom: ["自定义（OpenAI 兼容）", "openai", "", ""] };
+/* v1.11: 多模型 —— 可添加多个模型，按用途分配 */
+const AI_TASKS = [["def", "默认", "没有单独指定的 AI 功能都用它"], ["read", "查词与句子解析", "点词 AI 释义、整句深度解析、翻译；适合又快又便宜的模型"], ["coach", "AI 学伴与复习", "学伴对话、写作批改、回译、复习出题、学习教练；适合更聪明的模型"], ["disc", "发现文章", "AI 扩大搜索时生成检索词、复核文章质量"], ["web", "联网搜索", "发现文章里的 AI 联网扩大搜索；需要 Claude 或通义千问"]];
+function aiStore() {
+  let st = LS.get("aiprofs");
+  if (!st || !Array.isArray(st.list)) {
+    const old = LS.get("aicfg"); st = { list: [], route: {} };
+    if (old && (old.key || old.base)) { const p = Object.assign({ id: "p" + Date.now().toString(36), name: (AI_PRESETS[old.prov] || AI_PRESETS.custom)[0] }, old); st.list.push(p); st.route.def = p.id; }
+    LS.set("aiprofs", st);
+  }
+  if (!st.route) st.route = {};
+  return st;
+}
+const aiProfiles = () => aiStore().list;
+function aiWebCap(p) { if (!p || !p.key) return false; const fmt = (AI_PRESETS[p.prov] || AI_PRESETS.custom)[1]; return fmt === "anthropic" || /dashscope|aliyuncs/i.test(p.base || ""); }
+function aiPick(task) {
+  const st = aiStore(), L = st.list.filter(p => p.key); if (!L.length) return null;
+  const by = id => id && L.find(x => x.id === id);
+  let p = by(st.route[task || "def"]) || by(st.route.def) || L[0];
+  if (task === "web" && !aiWebCap(p)) p = (aiWebCap(by(st.route.def)) && by(st.route.def)) || L.find(aiWebCap) || null;
+  return p;
+}
+function aiCfg(task) { return aiPick(task) || { prov: "deepseek", key: "", base: AI_PRESETS.deepseek[2], model: AI_PRESETS.deepseek[3] }; }
+const AI_SMP = {};
+function makeRouter() {
+  if (!aiProfiles().some(p => p.key)) return null;
+  const get = task => { const p = aiPick(task); if (!p) throw { code: "nokey", message: task === "web" ? "没有可以联网搜索的模型（需要 Claude 或通义千问）" : "还没有设置 AI 服务" }; const k = JSON.stringify(p); return AI_SMP[k] || (AI_SMP[k] = makeAI(p)); };
+  const f = (msgs, o = {}) => get(o.task)(msgs, o);
+  f.json = (prompt, o = {}) => get((o || {}).task).json(prompt, o);
+  f.text = (prompt, o = {}) => get((o || {}).task).text(prompt, o);
+  return f;
+}
 
 function aiErr(e) {
   if (!PWA) return e && e.code === "not_granted" ? "未授权 AI 功能，可在页面权限中开启。" : "暂时无法生成，请稍后再试。";
@@ -247,9 +277,45 @@ function cardHTML(a, r, big) {
 
 /* ---------- UI chrome ---------- */
 let VIEW = "home", READ_ID = null, READ_MODE = "en", LIB_CAT = "全部";
+/* v1.11 主题：[id, 名称, 时段, 说明, 预览色 bg/card/accent/ink] */
+const SKINS = [
+  ["auto", "跟随系统", "自动", "白天豆沙绿，夜间深绿", ["#DDEAD8", "#F3F8EF", "#2B6A5C", "#1E2D27"], ["#161D1B", "#24302C", "#7CC3B0", "#D5DFD8"]],
+  ["green", "豆沙绿", "白天", "原版护眼绿", ["#DDEAD8", "#F3F8EF", "#2B6A5C", "#1E2D27"]],
+  ["rice", "宣纸白", "白天", "白卡片高清晰，适合长时间阅读", ["#F1EEE7", "#FFFFFF", "#1D6A86", "#202328"]],
+  ["paper", "暖纸", "白天", "米黄纸感，柔和不刺眼", ["#ECE4D3", "#F8F3E8", "#365F6E", "#2C2721"]],
+  ["mist", "晨雾蓝", "白天", "冷静专注，适合做题复习", ["#DCE4EC", "#F3F6FA", "#2E5D94", "#1B2633"]],
+  ["lavender", "暮光紫", "傍晚", "低对比柔光，傍晚过渡", ["#E3DFEB", "#F6F4FA", "#58479A", "#25203A"]],
+  ["night", "夜读", "夜晚", "深绿夜间版", ["#161D1B", "#24302C", "#7CC3B0", "#D5DFD8"]],
+  ["ink", "深海蓝", "夜晚", "深蓝底浅字，OLED 省电", ["#0F1620", "#1D2734", "#7DAEEE", "#D2DBE7"]],
+  ["ember", "琥珀夜", "夜晚", "暖色低蓝光，睡前阅读", ["#16110D", "#271F18", "#E0A458", "#E5D6C2"]],
+  ["gold", "鎏金", "奖励", "终极考试通过后解锁", ["#EDE3CB", "#F9F3E3", "#8A6413", "#2D261A"]]
+];
+function skinGrid() {
+  const list = SKINS.filter(k => k[0] !== "gold" || (S.final && S.final.pass) || S.set.skin === "gold");
+  const prev = c => `<i class="c1" style="background:${c[1]}"></i><i class="c2" style="background:${c[3]}"></i><i class="c3" style="background:${c[3]}"></i><i class="c4" style="background:${c[2]}"></i>`;
+  return `<div class="skgrid">${list.map(([k, n, w, d, c, c2]) => `<button class="sk ${S.set.skin === k ? "on" : ""}" data-act="skin" data-k="${k}" aria-pressed="${S.set.skin === k}">
+    <span class="skprev ${c2 ? "split" : ""}" style="${c2 ? `--a:${c[0]};--b:${c2[0]}` : `background:${c[0]}`}">${prev(c)}</span><b>${n}</b><em><span class="when">${w}</span>${d}</em></button>`).join("")}</div>`;
+}
+function meOpen() {
+  const lv = levelOf(S.xp), nm = S.set.name || Cloud.name || "学习者", st = streak();
+  const av = PWA ? '<img src="icons/icon-192.png" alt="">' : '<div class="logo" style="width:52px;height:52px;border-radius:50%">TED</div>';
+  modal(`<div class="mepop"><div class="mehead">${av}<div><b>${esc(nm)}</b><span>Lv.${lv.i} ${esc(lv.name)} · ${S.xp} XP · 金币 ${S.coins} · 连续 ${st} 天</span></div></div>
+  <div class="mesec"><b>主题配色</b><span class="muted">选中立即生效，白天、夜晚各有适合的配色</span></div>
+  ${skinGrid()}
+  <div class="meacts"><button class="btn ghost sm" data-act="go" data-v="prefs">设置</button><button class="btn ghost sm" data-act="go" data-v="prefs" data-a="s-ai">AI 模型</button><button class="btn ghost sm" data-act="go" data-v="reward">成就奖励</button></div></div>`);
+}
+let THEME_META = null;
+function applyThemeColor() {
+  const ms = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
+  if (!THEME_META) THEME_META = ms.map(m => [m, m.getAttribute("content"), m.getAttribute("media")]);
+  if (S.set.skin === "auto") { THEME_META.forEach(([m, c, md]) => { m.setAttribute("content", c); if (md) m.setAttribute("media", md); }); return; }
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  if (bg) THEME_META.forEach(([m]) => { m.setAttribute("content", bg); m.removeAttribute("media"); });
+}
 function applySettings() {
   const r = document.documentElement;
   if (S.set.skin === "auto") delete r.dataset.skin; else r.dataset.skin = S.set.skin;
+  try { applyThemeColor(); } catch (e) {}
   r.style.setProperty("--fs", S.set.fs + "px");
   r.style.setProperty("--read", S.set.font === "serif" ? "var(--serif)" : "var(--ui)");
   r.classList.toggle("nomotion", !S.set.motion);
@@ -442,7 +508,7 @@ async function aiSent(aid, si, m) {
   const box = $("#ais"); const btn = $("[data-act=aisent]"); if (btn) btn.disabled = true; if (box) box.innerHTML = '<div class="ai muted">正在解析…</div>';
   const s = getS(aid, si, m);
   try {
-    const r = await Cloud.sample.json(`你是资深英语语法老师。请深度解析下面的英文句子，严格输出 JSON（不要其他文字）：{"translation":"这句话的准确中文翻译","structure":"句子结构与成分划分（中文，说明主干与修饰关系）","grammar":["语法要点（时态、语态、从句、非谓语等），每条一句"],"special":["习语、固定搭配、修辞或特殊用法，每条一句"],"tip":"一句学习提示"}\n句子：${s.en}\n${s.zh && !s.zhPara ? "参考译文：" + s.zh : s.zh ? "所在段落译文（仅供参考）：" + s.zh : ""}`, { modelTier: "default" });
+    const r = await Cloud.sample.json(`你是资深英语语法老师。请深度解析下面的英文句子，严格输出 JSON（不要其他文字）：{"translation":"这句话的准确中文翻译","structure":"句子结构与成分划分（中文，说明主干与修饰关系）","grammar":["语法要点（时态、语态、从句、非谓语等），每条一句"],"special":["习语、固定搭配、修辞或特殊用法，每条一句"],"tip":"一句学习提示"}\n句子：${s.en}\n${s.zh && !s.zhPara ? "参考译文：" + s.zh : s.zh ? "所在段落译文（仅供参考）：" + s.zh : ""}`, { task: "read", modelTier: "default" });
     const id = "s_" + aid + "_" + (m === "t" ? "t" : "") + si; AIC[id] = r; putAI(id);
     if (box) box.innerHTML = aiSentHTML(r); if (btn) btn.remove();
   } catch (e) { if (box) box.innerHTML = `<div class="ai muted">${esc(aiErr(e))}</div>`; if (btn) btn.disabled = false; }
@@ -777,11 +843,10 @@ async function exportCert() {
 
 /* ---------- settings ---------- */
 function vPrefs() {
-  const sk = [["auto", "跟随系统"], ["green", "豆沙绿"], ["paper", "暖纸"], ["night", "夜读"]].concat(S.final && S.final.pass ? [["gold", "鎏金"]] : []);
   return `<div class="sechead"><h2>设置</h2></div>
   <div class="panel set">
    <div class="setrow"><div class="l"><b>正文字号</b><span>阅读区英文与中文字号</span></div><div class="row"><input type="range" id="fsr" min="14" max="26" step="1" value="${S.set.fs}"><span class="num" id="fsv">${S.set.fs}px</span></div></div>
-   <div class="setrow"><div class="l"><b>阅读背景</b><span>低饱和护眼配色，长时间阅读更舒适</span></div><div class="seg">${sk.map(([k, n]) => `<button class="${S.set.skin === k ? "on" : ""}" data-act="skin" data-k="${k}">${n}</button>`).join("")}</div></div>
+   <div class="setrow col"><div class="l"><b>主题配色</b><span>白天、傍晚、夜晚各有适合的配色；也可以点左上角头像快速切换</span></div>${skinGrid()}</div>
    <div class="setrow"><div class="l"><b>英文正文字体</b><span>默认微软雅黑；Literata 为专为长文阅读设计的衬线体</span></div><div class="seg"><button class="${S.set.font === "yahei" ? "on" : ""}" data-act="font" data-k="yahei">微软雅黑</button><button class="${S.set.font === "serif" ? "on" : ""}" data-act="font" data-k="serif" style="font-family:var(--serif)">Literata</button></div></div>
    <div class="setrow"><div class="l"><b>发音</b><span>查词与通读默认口音</span></div><div class="seg"><button class="${S.set.voice === "us" ? "on" : ""}" data-act="acc" data-a="us">美式</button><button class="${S.set.voice === "uk" ? "on" : ""}" data-act="acc" data-a="uk">英式</button></div></div>
    <div class="setrow"><div class="l"><b>动效</b><span>奖励彩带、火焰与卡片流光</span></div><button class="switch ${S.set.motion ? "on" : ""}" data-act="motion" aria-label="动效开关"></button></div>
@@ -1524,12 +1589,12 @@ function subsOf(n) {
 }
 function renderChrome() {
   const nv = Object.keys(VOC).length, ns = Object.keys(SEN).length, due = dueCards().length, tab = tabOf(VIEW), mode = document.documentElement.dataset.mode;
-  $("#side").innerHTML = `<div class="brand">${PWA ? '<img class="logo" src="icons/icon-192.png" alt="">' : '<div class="logo">TED</div>'}<div class="bt"><b>TED 精读计划</b><span>精读 ${jingDone().length} 篇 · 短篇 ${shortDone().length}/20 · Lv.${levelOf(S.xp).i}</span></div></div>
+  $("#side").innerHTML = `<button class="brand mebtn" data-act="me" title="我的 · 主题配色" aria-label="我的与主题配色">${PWA ? '<img class="logo" src="icons/icon-192.png" alt="">' : '<div class="logo">TED</div>'}<div class="bt"><b>TED 精读计划</b><span>精读 ${jingDone().length} 篇 · 短篇 ${shortDone().length}/20 · Lv.${levelOf(S.xp).i}</span></div></button>
   <nav class="nav">${TABS.map((n, i) => `<button class="ni ${tab === n.v ? "on" : ""}" data-act="go" data-v="${n.v}" title="${n.n}"><span class="ic">${I[n.ic]}</span><span class="no">${i + 1}</span><span class="lbl">${VTITLE[n.v]}</span>${n.v === "review" && due ? `<span class="nb num">${due > 99 ? "99+" : due}</span>` : ""}</button>
   ${tab === n.v && subsOf(n).length ? `<div class="sub">${subsOf(n).map((s, j) => `<button data-act="sub" data-v="${VIEW === "read" ? "read" : n.v}" data-a="${s[1]}"><span class="no">${i + 1}.${j + 1}</span>${esc(s[0])}</button>`).join("")}</div>` : ""}`).join("")}</nav>
   ${FULL ? `<button class="sideimp" data-act="go" data-v="imp">${I.plus}<span class="lbl">导入内容</span></button><button class="sideimp sidedisc ${VIEW === "disc" ? "on" : ""}" data-act="go" data-v="disc">${I.find}<span class="lbl">发现文章</span></button>` : ""}
   <div class="sidefoot">${PWA ? (isStandalone() ? "已安装 · 离线可用<br>数据保存在本设备" : "离线可用 · 数据保存在本设备") : Cloud.db ? "数据已云端同步，手机与电脑通用" : "数据保存在本机浏览器"}<div class="faint" style="margin-top:4px">版本 ${APP_VER}</div></div>`;
-  const left = mode === "S" ? (isSubView(VIEW) ? `<button class="iconbtn" data-act="back" aria-label="返回">${I.back}</button>` : "") : `<button class="iconbtn" data-act="toc" aria-label="折叠侧栏" title="折叠/展开侧栏">${I.side}</button>`;
+  const left = mode === "S" ? (isSubView(VIEW) ? `<button class="iconbtn" data-act="back" aria-label="返回">${I.back}</button>` : `<button class="iconbtn mebtn2" data-act="me" aria-label="我的与主题配色"><span class="meav">${PWA ? '<img src="icons/icon-192.png" alt="">' : '<span class="logo" style="width:32px;height:32px;font-size:10px">TED</span>'}</span></button>`) : `<button class="iconbtn" data-act="toc" aria-label="折叠侧栏" title="折叠/展开侧栏">${I.side}</button>`;
   const ttl = mode === "S" ? `<div class="bartitle"><b>${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VTITLE[VIEW] || "")}</b>${VIEW === "read" && READ_ID && AMAP[READ_ID] ? `<span class="dot">·</span><span class="secn">${esc(AMAP[READ_ID].title)}</span>` : ""}</div>`
     : `<div class="bartitle"><b>TED 精读</b><span class="dot">·</span><span class="secn">${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读学习" : "短篇学习") : VTITLE[VIEW] || "")}${VIEW === "read" && READ_ID && AMAP[READ_ID] ? " · " + esc(AMAP[READ_ID].title) : ""}</span></div>`;
   const stat = mode === "L" ? `<div class="stat"><span>${flameSmall()} 连续 <b class="num">${streak()}</b> 天</span><span>XP <b class="num">${S.xp}</b></span><span>金币 <b class="num">${S.coins}</b></span></div>` : "";
@@ -1642,10 +1707,10 @@ function vHome() {
 /* ---------- views: 精读学习 / 短篇学习 / 复习 ---------- */
 function jingCard(m) {
   const a = AMAP[m.id], p = progOf(m.id), d = isDone(m.id), cur = m.id === S.cur.art, ab = S.abandoned.includes(m.id), T = TR[m.id];
-  const [c1] = CATCOL[a.cat] || CATCOL["其他"];
-  return `<button class="acard" data-act="jingopen" data-id="${m.id}"><span class="stripe" style="background:${c1}"></span>
+  const st = srcType(m), sc = SRCT[st], pub = pubName(m), who = [pub && pub !== "TED" ? pub : "", m.speaker && m.speaker !== pub ? m.speaker : ""].filter(Boolean).join(" · ");
+  return `<button class="acard" data-act="jingopen" data-id="${m.id}"><span class="stripe" style="background:${sc[1]}"></span>
   <span class="state">${d ? '<span class="tag g">已完成</span>' : cur ? '<span class="tag">本周</span>' : ab ? '<span class="tag r">已放弃</span>' : m.id === S.nextPick ? '<span class="tag g">下周</span>' : ""}</span>
-  <span class="faint" style="font-size:11.5px">${a.cat}${m.speaker ? " · " + esc(m.speaker) : ""}</span><h3>${esc(m.title)}</h3>
+  <span class="acsrc"><span class="stag" style="--h:${sc[1]}">${sc[0]}</span><span class="ttag">${esc(a.cat)}</span></span>${who ? `<span class="faint acwho">${esc(who)}</span>` : ""}<h3>${esc(m.title)}</h3>
   <span class="zh">${T ? T.words + " 词 · " + TX(m.id).mods.length + " 个部分" : ""}${T && T.audio ? " · 原声" : ""}${T && T.zhMode && T.zhMode !== "none" ? " · 中英" : ""}</span>
   <span class="meta"><span>导入于 ${fmtDate(m.at)}</span>${p > 0 && !d ? `<span class="tag">${Math.round(p * 100)}%</span>` : ""}</span></button>`;
 }
@@ -1658,8 +1723,8 @@ function vJing() {
   ${FULL ? `<button class="impcard" id="s-imp" data-act="go" data-v="imp"><span class="ib">${I.plus}</span><span class="it"><b>导入内容，生成精读推送</b><span>TXT · PDF · Word · 字幕 · 粘贴文本，可附中文译文和音频</span></span><span class="go">${I.down}</span></button><button class="impcard alt" data-act="go" data-v="disc" style="margin-top:10px"><span class="ib">${I.find}</span><span class="it"><b>发现文章：按兴趣自动找长文</b><span>选几个兴趣板块，AI 帮你挑高质量英文长文</span></span><span class="go">${I.down}</span></button>`
     : `<div class="fullcta" id="s-imp"><div>精读学习需要在 App 版中导入内容。</div>${PWA_URL ? `<a class="btn" href="${PWA_URL}" target="_blank" rel="noopener">打开 App 版</a>` : ""}</div>`}
   ${FULL ? alnLibHTML() : ""}
-  <div class="sec" id="s-mine"><div class="sechead"><h3>我的精读库</h3>${items.length ? `<span class="muted" style="font-size:12px">点一篇即可设为本周精读或预览</span>` : ""}</div>
-  ${items.length ? `<div class="libgrid">${items.map(jingCard).join("")}</div>` : `<div class="empty">还没有导入内容。导入后会出现在这里，点一下就能开始精读。</div>`}</div>
+  <div class="sec" id="s-mine"><div class="sechead"><h3>我的精读库</h3>${items.length ? `<span class="muted" style="font-size:12px">按来源和主题分类 · 点一篇设为本周精读或预览</span>` : ""}</div>
+  ${libHTML(items)}</div>
   <div class="sec" id="s-rec"><div class="sechead"><h3>推荐演讲 · 20 场 TED</h3><span class="muted" style="font-size:12px">打开讲稿复制，再点「导入」粘贴</span></div>${recList("导入")}</div>`;
 }
 function jingOpen(id) {
@@ -1888,7 +1953,7 @@ async function impSave(push) {
   const src = (($("#impsrc") || {}).value || P.src || "").trim();
   const id = "u_" + Date.now().toString(36);
   const T = buildFromParas(P.paras, P.zhMode);
-  const meta = { id, title, cat: P.cat || "其他", src, speaker: P.speaker || "", at: Date.now(), quote: "" };
+  const meta = { id, title, cat: P.cat || "其他", src, speaker: P.speaker || "", stype: P.stype || "", at: Date.now(), quote: "" };
   TR[id] = T; meta.quote = pickQuote(T); ITEMS[id] = meta; regItem(meta);
   if (P.audio) { try { await idbPut(id, { blob: P.audio, name: P.audio.name, type: P.audio.type }); T.audio = { name: P.audio.name, type: P.audio.type, size: P.audio.size }; setTimeout(() => alnQueue(id), 800); } catch (e) { toast("音频保存失败：存储空间可能不足"); } }
   saveTR(); saveItems(); S.rmod = S.rmod || {}; S.rmod[id] = 1; impReset();
@@ -2458,7 +2523,7 @@ function alnPanelInner(aid) {
 /* ---------- v1.7: AI word study — one example in the word card, “更多” opens a deep-study window ---------- */
 
 
-const aiJson = (prompt, o) => Cloud.sample.json(prompt, PWA ? Object.assign({ modelTier: o && o.big ? "default" : "quick" }, o || {}) : { modelTier: o && o.big ? "default" : "quick" });
+const aiJson = (prompt, o) => Cloud.sample.json(prompt, PWA ? Object.assign({ modelTier: o && o.big ? "default" : "quick", task: "read" }, o || {}) : { modelTier: o && o.big ? "default" : "quick" });
 function aiHl(en, w) {
   const base = String(w || "").toLowerCase(), e = esc(en || ""); if (!base) return e;
   const stem = base.length >= 5 ? base.replace(/(e|y)$/, "") : base, q = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2691,7 +2756,7 @@ function checkBadges() {
 
 async function aiAsk(msgs, o = {}) {
   const smp = Cloud.sample; if (!smp) throw { code: "nokey", message: "还没有设置 AI 服务" };
-  if (PWA) return (await smp(msgs, o)).text;
+  if (PWA) return (await smp(msgs, Object.assign({ task: "coach" }, o))).text;
   const m = msgs.map(x => ({ role: x.role, content: x.content }));
   if (o.system && m.length) m[0] = { role: m[0].role, content: o.system + "\n\n" + m[0].content };
   const r = await smp(m, { onText: o.onText, signal: o.signal, modelTier: o.big ? "default" : "quick", cache: false });
@@ -2831,7 +2896,7 @@ function drawGuide() {
 }
 async function hubGuide() {
   const aid = HUB.aid, k = "g" + aid; if (HUB.busy[k]) return; HUB.busy[k] = 1; drawGuide();
-  try { const v = await aiJson(guidePrompt(aid), { temp: 0.3, maxTokens: 3500, big: true }); if (!v || !v.gist) throw { code: "parse", message: "返回内容缺少摘要" }; AIC[guideId(aid)] = { v, at: Date.now() }; putAI(guideId(aid)); }
+  try { const v = await aiJson(guidePrompt(aid), { task: "coach", temp: 0.3, maxTokens: 3500, big: true }); if (!v || !v.gist) throw { code: "parse", message: "返回内容缺少摘要" }; AIC[guideId(aid)] = { v, at: Date.now() }; putAI(guideId(aid)); }
   catch (e) { AIC[guideId(aid)] = Object.assign({}, AIC[guideId(aid)] || {}, { err: aiErr(e) }); }
   delete HUB.busy[k]; if (HUB.aid === aid && HUB.tab === "guide") drawGuide();
 }
@@ -2965,7 +3030,7 @@ ${text}
 批改要求：先判断内容${HUB.wtask === "retell" ? "是否忠实、完整地复述了原文要点" : "是否切题、论证是否清楚"}，再看语言。只改真正的错误和明显不地道的地方，学习者写对的地方不要改写。fixes 的 orig 必须逐字摘自学习者的文字。borrow 的英文必须逐字摘自原文。
 严格输出 JSON：{"score":{"content":0-10整数,"language":0-10整数,"structure":0-10整数},"overall":"总评（中文 2–3 句，先说做得好的地方）","fixes":[{"orig":"","fix":"","why":"原因（中文一句）","type":"语法|用词|搭配|拼写|逻辑|地道性"}],"better":"在学习者原文基础上润色后的完整版本","borrow":[{"en":"","zh":"","how":"怎么用到你的文字里（中文一句）"}],"model":"参考范文（英文，长度与学习者相近或略长）"}`;
   try {
-    const res = await aiJson(p, { temp: 0.3, maxTokens: 3000, big: true }); if (!res || !res.score) throw { code: "parse", message: "返回内容缺少评分" };
+    const res = await aiJson(p, { task: "coach", temp: 0.3, maxTokens: 3000, big: true }); if (!res || !res.score) throw { code: "parse", message: "返回内容缺少评分" };
     const id = writeId(aid), rec = AIC[id] || { h: [] }; rec.h.push({ task: HUB.wtask, q: HUB.wq, mi, text, res, at: Date.now() }); rec.h = rec.h.slice(-12); AIC[id] = rec; putAI(id);
     const avg = (clampN(res.score.content, 0, 10) + clampN(res.score.language, 0, 10) + clampN(res.score.structure, 0, 10)) / 3, xp = Math.round(5 + avg * 2);
     S.xp += xp; S.stats.aiw = (S.stats.aiw || 0) + 1; markStudy(); save(); checkBadges(); renderChrome(); toast(`批改完成 +${xp} XP`);
@@ -3013,7 +3078,7 @@ async function btSubmit() {
 中文：${BT.zh}
 学习者写的英文：${BT.text}
 评判标准：意思是否准确完整、语法是否正确、用词是否地道。不要因为与原句措辞不同就扣分——只要地道且意思一致就算对。errors 只列真正的错误，mine 必须逐字摘自学习者的句子。learn 的 orig 必须逐字摘自原句。
-严格输出 JSON：{"score":0-100整数,"verdict":"一句话总评（中文）","meaning":"意思是否准确完整（中文一两句）","errors":[{"mine":"","fix":"","why":"原因（中文）"}],"learn":[{"orig":"","note":"好在哪（中文）"}],"alt":["另外 1–2 种地道说法"]}`, { temp: 0.2, maxTokens: 1500, big: true });
+严格输出 JSON：{"score":0-100整数,"verdict":"一句话总评（中文）","meaning":"意思是否准确完整（中文一两句）","errors":[{"mine":"","fix":"","why":"原因（中文）"}],"learn":[{"orig":"","note":"好在哪（中文）"}],"alt":["另外 1–2 种地道说法"]}`, { task: "coach", temp: 0.2, maxTokens: 1500, big: true });
     if (!r || r.score == null) throw { code: "parse", message: "返回内容缺少评分" };
     BT.res = r; S.stats.aibt = (S.stats.aibt || 0) + 1; const xp = r.score >= 80 ? 4 : 2; S.xp += xp; markStudy(); save(); checkBadges(); renderChrome();
   } catch (e) { BT.err = aiErr(e); }
@@ -3055,7 +3120,7 @@ async function storyGo() {
 要求：每个单词至少自然地出现一次（可以用变形），不要生硬堆砌；内容要有意思、前后连贯${p.bg ? "，题材可以贴近学习者的背景兴趣" : ""}。每段给出对应的中文翻译。
 单词：${ws.join(", ")}
 严格输出 JSON：{"title":"英文标题","titleZh":"中文标题","paras":[{"en":"英文段落","zh":"中文翻译"}],"words":[{"w":"单词原形","form":"文中出现的形式","zh":"在文中的意思"}],"qs":[{"q":"英文理解问题","a":"参考答案（英文，附中文）"}]}
-qs 给 3 个。`, { temp: 0.8, maxTokens: 2500, big: true });
+qs 给 3 个。`, { task: "coach", temp: 0.8, maxTokens: 2500, big: true });
     if (!v || !arr(v.paras).length) throw { code: "parse", message: "返回内容缺少正文" };
     AIC.st_last = { v, words: ws, at: Date.now() }; putAI("st_last"); markStudy(); S.xp += 5; save(); renderChrome();
     STY.busy = false; render(); storyOpen(); return;
@@ -3096,7 +3161,7 @@ async function coachGo() {
 ${coachData()}
 请只根据这些数据做诊断，数据不足的地方直接说明，不要臆测。App 里可用的功能：本周精读、短篇学习、复习闪卡、单词/句子记忆库、周考、听力通读（现场原声）、口语跟读、AI 学伴（导读/问答/理解测验/复述批改）、回译练习、生词短文、学习计时与每周计划。
 严格输出 JSON：{"headline":"一句话诊断（中文）","good":["做得好的地方（中文，引用数据）"],"weak":["需要改进的地方（中文，引用数据并说明原因）"],"plan":[{"when":"时间，如 每天 / 周一 / 本周内","task":"具体、可量化的任务","feature":"对应的 App 功能"}],"words":[{"w":"重点攻克的词","why":"原因或记忆方法（中文一句）"}],"confuse":[{"a":"易混词 A","b":"易混词 B","diff":"区别（中文一句）"}],"tip":"一个学习方法建议，并说明它为什么有效（中文）"}
-数量：good 1–3 条，weak 1–3 条，plan 4–6 条，words 不超过 5 个（只能从上面的数据里选），confuse 0–3 组（只在生词里确有易混词时给出）。`, { temp: 0.4, maxTokens: 2500, big: true });
+数量：good 1–3 条，weak 1–3 条，plan 4–6 条，words 不超过 5 个（只能从上面的数据里选），confuse 0–3 组（只在生词里确有易混词时给出）。`, { task: "coach", temp: 0.4, maxTokens: 2500, big: true });
     if (!v || !v.headline) throw { code: "parse", message: "返回内容缺少诊断" };
     AIC.coach = { v, at: Date.now() }; putAI("coach");
   } catch (e) { HUB.coachErr = aiErr(e); }
@@ -3116,7 +3181,7 @@ async function flashEx() {
   if (!FL || !aiOK()) return; const v = FL.list[FL.i], L = lx(v.k), box = $("#flex"); if (!box) return;
   box.innerHTML = `<div class="aiload" style="margin:6px 0">${I.spark}<span>正在造一个新语境…</span></div>`;
   try {
-    const r = await aiJson(`为英文单词 "${L.w}"（${(L.tr[0] || "").slice(0, 30)}）造 1 个全新的、自然地道的英文例句，场景随机，长度 12–25 词，难度适合学习者。${profLine()}严格输出 JSON：{"en":"例句","zh":"整句中文翻译"}`, { temp: 0.95, maxTokens: 300 });
+    const r = await aiJson(`为英文单词 "${L.w}"（${(L.tr[0] || "").slice(0, 30)}）造 1 个全新的、自然地道的英文例句，场景随机，长度 12–25 词，难度适合学习者。${profLine()}严格输出 JSON：{"en":"例句","zh":"整句中文翻译"}`, { task: "coach", temp: 0.95, maxTokens: 300 });
     if (!r || !r.en) throw { code: "parse", message: "没有返回例句" };
     if (FL && FL.list[FL.i] === v) box.innerHTML = `<div class="ex flexex"><div class="en">${aiHl(r.en, L.w)} <button class="say mini" data-act="say" data-text="${esc(r.en)}" aria-label="朗读">${I.vol}</button></div><div class="zh">${esc(r.zh || "")}</div></div>`;
   } catch (e) { if (box.isConnected) box.innerHTML = `<div class="ai muted">${esc(aiErr(e))}</div>`; }
@@ -3220,8 +3285,8 @@ function aiExtra(c, json) {
   if (json && !AI_RT.noRF[b]) x.response_format = { type: "json_object" };
   return x;
 }
-function makeAI() {
-  const c = aiCfg(); if (!c.key) return null;
+function makeAI(c0) {
+  const c = c0 || aiCfg(); if (!c || !c.key) return null;
   const fmt = (AI_PRESETS[c.prov] || AI_PRESETS.custom)[1];
   const base = (c.base || "").replace(/\/+$/, ""), bk = base.toLowerCase();
   const budget = (o) => { let n = o.maxTokens || 1500; if (o.json) n = Math.max(1500, Math.round(n * 1.6)); n = Math.min(8192, n); if (c.think) n = Math.min(32000, n + 8000); return n; };
@@ -3229,7 +3294,7 @@ function makeAI() {
     const m = msgs.map(x => ({ role: x.role, content: x.content })), maxT = budget(o);
     const temp = o.temp != null ? o.temp : 0.3;
     try {
-      if (fmt === "anthropic") return await fetch(base + "/v1/messages", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-api-key": c.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(Object.assign({ model: c.model, max_tokens: maxT, temperature: temp, messages: m }, o.system ? { system: o.system } : {}, o.web ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5, allowed_domains: DWEB_DOMAINS }] } : {}, stream ? { stream: true } : {})) });
+      if (fmt === "anthropic") return await fetch(base + "/v1/messages", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-api-key": c.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(Object.assign({ model: c.model, max_tokens: maxT, temperature: temp, messages: m }, o.system ? { system: o.system } : {}, o.web ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 6 }] } : {}, stream ? { stream: true } : {})) });
       return await fetch(base + "/chat/completions", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "authorization": "Bearer " + c.key }, body: JSON.stringify(Object.assign({ model: c.model, temperature: temp, max_tokens: maxT, messages: (o.system ? [{ role: "system", content: o.system }] : []).concat(m) }, extra, stream ? { stream: true } : {})) });
     } catch (e) { if (e && e.name === "AbortError") throw { code: "abort", message: "已停止" }; throw { code: "network", message: "网络不通或服务商不允许浏览器直连" }; }
   };
@@ -3363,28 +3428,60 @@ function parseAIJson(t) {
   throw { code: "parse", message: "返回内容不是有效 JSON" };
 }
 
+let AIE = null;   // 正在编辑的模型 id，或 "new"
 function aiPrefs() {
-  const c = aiCfg();
-  return `<div class="setrow col" id="s-ai"><div class="l"><b>AI 解析服务（可选）</b><span>AI 例句、整句解析、AI 学伴、AI 复习都需要你自己的 API 密钥。密钥只保存在本设备，不会写入备份文件。部分服务商不允许浏览器直连，可点「测试」确认。</span></div>
-  <div class="aigrid"><label>服务商<select id="aiprov">${Object.entries(AI_PRESETS).map(([k, p]) => `<option value="${k}" ${c.prov === k ? "selected" : ""}>${p[0]}</option>`).join("")}</select></label>
-  <label>接口地址<input type="text" id="aibase" class="txt" value="${esc(c.base)}" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
-  <label>模型<input type="text" id="aimodel" class="txt" value="${esc(c.model)}" autocomplete="off" spellcheck="false"></label>
-  <label>API 密钥<input type="password" id="aikey" class="txt" value="${esc(c.key)}" placeholder="sk-…" autocomplete="off"></label></div>
-  <label class="aithink"><input type="checkbox" id="aithink" ${c.think ? "checked" : ""}><span><b>允许深度思考</b>　默认关闭。DeepSeek、通义、智谱等模型的思考模式更慢、更耗额度，而且思考过程会占用输出长度；关闭后 App 会请求直接作答。</span></label>
-  <div class="row"><button class="btn sm" data-act="aisave">保存</button><button class="btn sm ghost" data-act="aitest">测试</button>${c.key ? '<button class="btn sm warn" data-act="aiclear">清除密钥</button>' : ""}<span id="aimsg" class="muted" style="font-size:12.5px"></span></div></div>`;
+  const st = aiStore(), L = st.list, def = aiPick("def");
+  const prov = p => (AI_PRESETS[p.prov] || AI_PRESETS.custom)[0];
+  const uses = p => AI_TASKS.filter(([t]) => t !== "def" && (aiPick(t) || {}).id === p.id).map(x => x[1]);
+  const card = p => `<div class="aipc ${def && def.id === p.id ? "def" : ""}"><div class="aipt"><b>${esc(p.name || prov(p))}</b><span>${esc(prov(p))} · ${esc(p.model || "未填模型")}${p.key ? "" : " · <em class=\"warnc\">未填密钥</em>"}</span>
+    <span class="aipu">${def && def.id === p.id ? '<span class="tag g">默认</span>' : ""}${uses(p).map(u => `<span class="tag">${u}</span>`).join("")}${aiWebCap(p) ? '<span class="tag">可联网</span>' : ""}</span></div>
+    <div class="row"><button class="btn sm ghost" data-act="aipedit" data-id="${p.id}">编辑</button></div></div>`;
+  const ed = AIE ? (AIE === "new" ? { id: "", name: "", prov: "deepseek", base: AI_PRESETS.deepseek[2], model: AI_PRESETS.deepseek[3], key: "", think: false } : L.find(x => x.id === AIE)) : null;
+  const form = ed ? `<div class="aipform"><b style="font-size:13.5px">${AIE === "new" ? "添加模型" : "编辑模型"}</b>
+  <div class="aigrid" style="margin-top:8px"><label>名称（自己看得懂就行）<input type="text" id="ainame" class="txt" value="${esc(ed.name)}" placeholder="如：DeepSeek 便宜快速" autocomplete="off"></label>
+  <label>服务商<select id="aiprov">${Object.entries(AI_PRESETS).map(([k, q]) => `<option value="${k}" ${ed.prov === k ? "selected" : ""}>${q[0]}</option>`).join("")}</select></label>
+  <label>接口地址<input type="text" id="aibase" class="txt" value="${esc(ed.base)}" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+  <label>模型<input type="text" id="aimodel" class="txt" value="${esc(ed.model)}" autocomplete="off" spellcheck="false"></label>
+  <label>API 密钥<input type="password" id="aikey" class="txt" value="${esc(ed.key)}" placeholder="sk-…" autocomplete="off"></label></div>
+  <label class="aithink"><input type="checkbox" id="aithink" ${ed.think ? "checked" : ""}><span><b>允许深度思考</b>　默认关闭。思考模式更慢、更耗额度，而且会占用输出长度；关闭后 App 会请求直接作答。</span></label>
+  <div class="faint" style="font-size:11.5px;margin-bottom:8px">模型名会随服务商更新而变化，测试失败时先到服务商官网核对模型名。</div>
+  <div class="row"><button class="btn sm" data-act="aipsave">保存</button><button class="btn sm ghost" data-act="aitest">测试</button>${AIE !== "new" ? '<button class="btn sm warn" data-act="aipdel">删除</button>' : ""}<button class="linkbtn" data-act="aipcancel">取消</button><span id="aimsg" class="muted" style="font-size:12.5px"></span></div></div>` : "";
+  const keyed = L.filter(x => x.key);
+  const route = keyed.length ? `<div class="airoute"><b>用途分配</b><span class="muted" style="font-size:12px">不同功能用不同模型，比如查词用便宜快的，学伴用聪明的</span>
+    ${AI_TASKS.map(([t, n, d]) => { const cur = st.route[t] || "", opts = (t === "web" ? keyed.filter(aiWebCap) : keyed); const eff = aiPick(t);
+      return `<label class="airow"><span><b>${n}</b><em>${d}</em></span><select data-airoute="${t}">${t === "def" ? "" : `<option value="">${t === "web" ? "自动选可联网的模型" : "跟随默认"}${t !== "web" && def ? "（" + esc(def.name) + "）" : ""}</option>`}${opts.map(q => `<option value="${q.id}" ${cur === q.id || (t === "def" && eff && eff.id === q.id) ? "selected" : ""}>${esc(q.name)}</option>`).join("")}</select>${t === "web" && !opts.length ? '<em class="warnc">还没有可联网的模型</em>' : ""}</label>`; }).join("")}</div>` : "";
+  return `<div class="setrow col" id="s-ai"><div class="l"><b>AI 模型（可添加多个）</b><span>AI 例句、整句解析、AI 学伴、AI 复习、发现文章都用你自己的 API 密钥。密钥只保存在本设备，不会写入备份文件。部分服务商不允许浏览器直连，可点「测试」确认。</span></div>
+  ${L.length ? `<div class="aiplist">${L.map(card).join("")}</div>` : `<div class="empty" style="margin:4px 0">还没有添加模型。</div>`}
+  ${form}${!ed ? `<div class="row"><button class="btn sm" data-act="aipadd">${I.plus}添加模型</button></div>` : ""}${route}</div>`;
 }
-function readAiForm() { const th = $("#aithink"); return { prov: $("#aiprov").value, base: $("#aibase").value.trim(), model: $("#aimodel").value.trim(), key: $("#aikey").value.trim(), think: !!(th && th.checked) }; }
+function readAiForm() { const th = $("#aithink"), nm = $("#ainame"); const c = { prov: $("#aiprov").value, base: $("#aibase").value.trim(), model: $("#aimodel").value.trim(), key: $("#aikey").value.trim(), think: !!(th && th.checked) }; c.name = (nm && nm.value.trim()) || (AI_PRESETS[c.prov] || AI_PRESETS.custom)[0] + (c.model ? " · " + c.model : ""); return c; }
+function aiReload() { Object.keys(AI_SMP).forEach(k => delete AI_SMP[k]); Cloud.sample = makeRouter(); AI_RT.noWeb = 0; }
+function aiProfSave() {
+  const c = readAiForm(), st = aiStore();
+  if (AIE === "new") { c.id = "p" + Date.now().toString(36); st.list.push(c); if (!st.route.def || !st.list.some(x => x.id === st.route.def)) st.route.def = c.id; }
+  else { const i = st.list.findIndex(x => x.id === AIE); if (i < 0) return; c.id = AIE; st.list[i] = c; }
+  LS.set("aiprofs", st); aiReload(); AIE = null; render(); setTimeout(() => { const el = $("#s-ai"); if (el) el.scrollIntoView({ block: "start" }); }, 30);
+  toast(c.key ? "已保存「" + c.name + "」" : "已保存（未填密钥，这个模型暂不可用）");
+}
+function aiProfDel() {
+  const st = aiStore(), p = st.list.find(x => x.id === AIE); if (!p) return;
+  if (!confirm("删除模型「" + p.name + "」？")) return;
+  st.list = st.list.filter(x => x.id !== AIE); Object.keys(st.route).forEach(t => { if (st.route[t] === AIE) delete st.route[t]; });
+  if (!st.route.def && st.list.length) st.route.def = st.list[0].id;
+  LS.set("aiprofs", st); aiReload(); AIE = null; render(); toast("已删除");
+}
 async function aiTest() {
   const c = readAiForm(), msg = $("#aimsg"); if (!c.key) { msg.textContent = "请先填写密钥"; return; }
-  LS.set("aicfg", c); Cloud.sample = makeAI(); AI_RT.noRF = {}; AI_RT.noTh = {};
+  const smp = makeAI(c); AI_RT.noRF = {}; AI_RT.noTh = {};
   msg.textContent = "测试中（按真实用法造一个例句并做语法分析）…"; const t0 = Date.now();
   try {
-    const r = await Cloud.sample.json(`你是资深英语老师。为单词 "flourish" 造 1 个自然地道的英文例句，给出整句中文翻译，并用中文简要分析句子语法（主干、从句、短语）。严格输出 JSON：{"en":"英文例句","zh":"整句中文翻译","gram":"语法分析（中文）"}`, { temp: 0.7, maxTokens: 400 });
+    const r = await smp.json(`你是资深英语老师。为单词 "flourish" 造 1 个自然地道的英文例句，给出整句中文翻译，并用中文简要分析句子语法（主干、从句、短语）。严格输出 JSON：{"en":"英文例句","zh":"整句中文翻译","gram":"语法分析（中文）"}`, { temp: 0.7, maxTokens: 400 });
     if (!r || !r.en || !r.zh) throw { code: "parse", message: "返回 JSON 缺少字段" };
     const b = (c.base || "").toLowerCase(), notes = [];
     notes.push(AI_RT.noRF[b] ? "该服务商不支持 JSON 模式，已用容错解析" : "JSON 模式已启用");
     if (/deepseek\.com|dashscope|aliyuncs|bigmodel\.cn|z\.ai/.test(b)) notes.push(c.think ? "深度思考：开启" : AI_RT.noTh[b] ? "该模型无法关闭思考" : "深度思考：已关闭");
-    msg.textContent = `连接成功，耗时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒（${notes.join("，")}）。例句：${r.en}`;
+    if (aiWebCap(c)) notes.push("可用于联网搜索");
+    msg.textContent = `连接成功，耗时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒（${notes.join("，")}）。例句：${r.en}　别忘了点「保存」。`;
   } catch (e) {
     msg.textContent = aiErr(e) + (AI_RT.last && AI_RT.last.head ? "　原始返回开头：" + AI_RT.last.head.slice(0, 120) : "");
   }
@@ -3418,7 +3515,7 @@ function lsUsage() { let n = 0; try { for (let i = 0; i < localStorage.length; i
 /* ---------- platform ---------- */
 function initPWA() {
   document.documentElement.classList.toggle("standalone", isStandalone());
-  Cloud.sample = makeAI();
+  Cloud.sample = makeRouter();
   setTimeout(() => { ensureDict().then(() => { if (VIEW === "review" && REVIEW_TAB === "mem" && !FL) render(); else renderChrome(); }).catch(() => {}); }, VIEW === "review" ? 0 : 1200);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
@@ -3650,7 +3747,7 @@ ${hubText(aid, mi)}
 >>>
 严格输出 JSON：{"qs":[{"type":"主旨|细节|推断|词汇|态度","q":"题干","o":["选项","选项","选项","选项"],"a":正确选项下标0-3,"exp":"中文解析","why":["对选项1的说明","对选项2的说明","对选项3的说明","对选项4的说明"],"ev":"原文依据"}]}`;
   try {
-    const r = await aiJson(p, { temp: 0.4, maxTokens: 3500, big: true });
+    const r = await aiJson(p, { task: "coach", temp: 0.4, maxTokens: 3500, big: true });
     const src = hubText(aid, mi);
     const qs = arr(r && r.qs).filter(q => q.q && Array.isArray(q.o) && q.o.length >= 3 && q.o.length <= 5 && Number.isInteger(+q.a) && +q.a >= 0 && +q.a < q.o.length).slice(0, 5).map(q => {
       const ord = shuffle(q.o.map((_, j) => j)), why = Array.isArray(q.why) && q.why.length === q.o.length ? q.why : null;
@@ -3922,36 +4019,78 @@ function dictCheck() {
 const w2len = k => k.length > 2;
 
 /* ---------- v1.9 click actions ---------- */
-/* ---------- v1.10: 发现文章 — 兴趣板块 + 多源检索（The Guardian / Wikipedia 优质条目 / AI 联网）+ AI 选文 ---------- */
+/* ---------- v1.11: 精读库按来源与主题分类 ---------- */
+const SRCT = { ted: ["TED 演讲", "#D9362B"], news: ["深度报道", "#2F5FA0"], web: ["刊物精选", "#0F8A7B"], wiki: ["百科精选", "#5E6F7A"], classic: ["经典名著", "#A0692A"], exam: ["考试阅读", "#7552A3"], x: ["X 长文", "#3D4650"], mine: ["我的导入", "#8A9A91"] };
+const SRC_ORDER = ["ted", "news", "web", "classic", "wiki", "exam", "x", "mine"];
+const PUBN = { "theguardian.com": "The Guardian", "aeon.co": "Aeon", "psyche.co": "Psyche", "nautil.us": "Nautilus", "quantamagazine.org": "Quanta", "bbc.com": "BBC", "bbc.co.uk": "BBC", "smithsonianmag.com": "Smithsonian", "theconversation.com": "The Conversation", "knowablemagazine.org": "Knowable", "noemamag.com": "Noema", "npr.org": "NPR", "atlasobscura.com": "Atlas Obscura", "theatlantic.com": "The Atlantic", "newyorker.com": "The New Yorker", "economist.com": "The Economist", "nytimes.com": "New York Times", "scientificamerican.com": "Scientific American", "technologyreview.com": "MIT Tech Review", "hbr.org": "HBR", "newscientist.com": "New Scientist", "wikipedia.org": "Wikipedia", "wikisource.org": "Wikisource", "gutenberg.org": "Project Gutenberg", "ted.com": "TED", "x.com": "X", "twitter.com": "X", "medium.com": "Medium", "substack.com": "Substack" };
+let LIB_SRC = "all", LIB_TOP = "全部";
+const TED_TITLES = new Set(ARTS.map(a => (a.ted.title || "").toLowerCase()));
+function srcHost(u) { try { return new URL(u).hostname.replace(/^www\.|^m\./, "").toLowerCase(); } catch (e) { return ""; } }
+function pubName(m) { const h = srcHost(m.src || ""); if (!h) return ""; const k = Object.keys(PUBN).find(x => h === x || h.endsWith("." + x)); return k ? PUBN[k] : h; }
+function srcType(m) {
+  if (m.stype && SRCT[m.stype]) return m.stype;
+  const u = (m.src || "").toLowerCase(), h = srcHost(u), t = (m.title || "").toLowerCase();
+  if (/(^|\.)ted\.com$/.test(h) || TED_TITLES.has(t)) return "ted";
+  if (/theguardian\.com$/.test(h)) return "news";
+  if (/wikipedia\.org$/.test(h)) return "wiki";
+  if (/wikisource\.org$|gutenberg\.org$|standardebooks\.org$|bartleby\.com$/.test(h)) return "classic";
+  if (/(^|\.)(x|twitter)\.com$/.test(h)) return "x";
+  if (/ielts|toefl|cambridgeenglish|ets\.org/.test(h + " " + t)) return "exam";
+  if (h) return "web";
+  return "mine";
+}
+function libFilterHTML(items) {
+  const cnt = {}; items.forEach(m => { const t = srcType(m); cnt[t] = (cnt[t] || 0) + 1; });
+  const srcs = SRC_ORDER.filter(t => cnt[t]);
+  const pool = LIB_SRC === "all" ? items : items.filter(m => srcType(m) === LIB_SRC);
+  const tc = {}; pool.forEach(m => { const c = (AMAP[m.id] || {}).cat || m.cat || "其他"; tc[c] = (tc[c] || 0) + 1; });
+  const tops = Object.keys(tc).sort((a, b) => tc[b] - tc[a]);
+  return `<div class="libfilter"><div class="cattabs srctabs"><button class="${LIB_SRC === "all" ? "on" : ""}" data-act="libsrc" data-v="all">全部 ${items.length}</button>${srcs.map(t => `<button class="${LIB_SRC === t ? "on" : ""}" data-act="libsrc" data-v="${t}"><i class="sdot" style="--h:${SRCT[t][1]}"></i>${SRCT[t][0]} ${cnt[t]}</button>`).join("")}</div>
+  ${tops.length > 1 ? `<div class="topchips"><span class="faint">主题</span>${["全部"].concat(tops).map(c => `<button class="${LIB_TOP === c ? "on" : ""}" data-act="libtop" data-v="${esc(c)}">${esc(c)}${c !== "全部" ? " " + tc[c] : ""}</button>`).join("")}</div>` : ""}</div>`;
+}
+function libHTML(items) {
+  if (!items.length) return `<div class="empty">还没有导入内容。导入或在「发现文章」里找一篇，导入后会按来源和主题出现在这里。</div>`;
+  if (LIB_SRC !== "all" && !items.some(m => srcType(m) === LIB_SRC)) LIB_SRC = "all";
+  const topOK = m => LIB_TOP === "全部" || ((AMAP[m.id] || {}).cat || m.cat) === LIB_TOP;
+  const pool = items.filter(m => (LIB_SRC === "all" || srcType(m) === LIB_SRC) && topOK(m));
+  if (LIB_TOP !== "全部" && !pool.length) { LIB_TOP = "全部"; return libHTML(items); }
+  const groups = LIB_SRC === "all" ? SRC_ORDER.map(t => [t, pool.filter(m => srcType(m) === t)]).filter(g => g[1].length) : [[LIB_SRC, pool]];
+  return libFilterHTML(items) + groups.map(([t, list]) => `<div class="libgrp">${LIB_SRC === "all" && groups.length > 1 ? `<div class="grph"><i class="sdot" style="--h:${SRCT[t][1]}"></i><b>${SRCT[t][0]}</b><span class="muted">${list.length} 篇</span></div>` : ""}<div class="libgrid">${list.map(jingCard).join("")}</div></div>`).join("");
+}
+
+/* ---------- v1.11: 发现文章 —— 先直接检索（不调用 AI），结果不够再用 AI 扩大搜索 ---------- */
 I.find = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
 I.compass = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1z"/></svg>';
+/* 板块：id, 名称, 精读分类, 检索词（The Guardian / Wikipedia）, Wikisource 经典作品, 仅 AI */
 const DBOARDS = [
-  ["tech", "科技前沿", "科技", ["artificial intelligence", "future of technology", "internet culture", "robotics", "digital privacy", "smartphones and attention"], ["technology"]],
-  ["sci", "科学探索", "科技", ["neuroscience", "evolution", "genetics", "physics", "how scientists work", "the human brain"], ["science"]],
-  ["space", "宇宙天文", "科技", ["astronomy", "space exploration", "black holes", "exoplanets", "the moon"], ["science"]],
-  ["hist", "历史", "历史", ["ancient Rome", "history of science", "archaeology", "medieval Europe", "industrial revolution", "ancient China"], ["world", "books", "culture"]],
-  ["philo", "哲学思想", "哲学", ["philosophy", "ethics", "stoicism", "free will", "meaning of life", "consciousness"], ["books", "world", "lifeandstyle"]],
-  ["mind", "心理与人生", "人生感悟", ["psychology", "happiness", "habits", "loneliness", "friendship", "motivation"], ["lifeandstyle", "society", "science"]],
-  ["money", "商业理财", "理财之道", ["personal finance", "economics", "investing", "business strategy", "inflation", "entrepreneurs"], ["business", "money"]],
-  ["health", "健康养生", "养生", ["sleep", "nutrition", "exercise", "ageing", "gut microbiome", "stress"], ["lifeandstyle", "society", "science"]],
-  ["travel", "旅行地理", "旅游", ["travel writing", "great cities", "mountains", "islands", "rivers", "rail journeys"], ["travel"]],
-  ["culture", "文化艺术", "其他", ["art history", "music", "architecture", "cinema", "museums", "design"], ["artanddesign", "music", "culture"]],
-  ["books", "文学写作", "其他", ["literature", "writing", "novelists", "poetry", "reading", "language"], ["books"]],
-  ["nature", "自然环境", "其他", ["climate change", "wildlife", "oceans", "biodiversity", "forests", "birds"], ["environment"]],
-  ["society", "社会观察", "其他", ["education", "cities", "future of work", "social media", "family life", "urban life"], ["society", "education"]],
-  ["food", "美食文化", "其他", ["food culture", "history of cooking", "coffee", "tea", "bread"], ["food"]]
-].map(([id, n, cat, seeds, gu]) => ({ id, n, cat, seeds, gu }));
+  ["tech", "科技前沿", "科技", ["artificial intelligence", "future of technology", "internet culture", "robotics", "digital privacy", "smartphones and attention"], []],
+  ["sci", "科学探索", "科技", ["neuroscience", "evolution", "genetics", "physics", "the human brain", "scientific discovery"], ["On the Origin of Species", "Relativity: The Special and General Theory", "The Voyage of the Beagle"]],
+  ["space", "宇宙天文", "科技", ["astronomy", "space exploration", "black holes", "exoplanets", "the moon"], []],
+  ["hist", "历史评论", "历史", ["ancient Rome", "history of science", "archaeology", "medieval Europe", "industrial revolution", "cold war"], ["The Federalist Papers", "Common Sense", "Democracy in America", "The Souls of Black Folk", "The History of the Peloponnesian War"]],
+  ["philo", "哲学思想", "哲学", ["philosophy", "ethics", "stoicism", "free will", "meaning of life", "consciousness"], ["Self-Reliance", "On Liberty", "Civil Disobedience", "Meditations", "The Republic", "Essays of Michel de Montaigne"]],
+  ["classic", "经典名著", "其他", ["classic novels", "Victorian literature", "great books"], ["Pride and Prejudice", "The Adventures of Sherlock Holmes", "Walden", "Frankenstein", "The Great Gatsby", "Jane Eyre", "Heart of Darkness", "The Call of the Wild", "Dubliners", "A Christmas Carol", "The Picture of Dorian Gray", "Moby-Dick"]],
+  ["mind", "心理与人生", "人生感悟", ["psychology", "happiness", "habits", "loneliness", "friendship", "motivation"], ["The Varieties of Religious Experience", "The Principles of Psychology"]],
+  ["money", "商业理财", "理财之道", ["personal finance", "economics", "investing", "business strategy", "inflation", "entrepreneurs"], ["The Wealth of Nations"]],
+  ["health", "健康养生", "养生", ["sleep", "nutrition", "exercise", "ageing", "gut microbiome", "stress"], []],
+  ["travel", "旅行地理", "旅游", ["travel writing", "great cities", "mountains", "islands", "rivers", "rail journeys"], ["The Innocents Abroad", "Travels with a Donkey in the Cévennes"]],
+  ["culture", "文化艺术", "其他", ["art history", "music", "architecture", "cinema", "museums", "design"], []],
+  ["books", "文学写作", "其他", ["literature", "writing", "novelists", "poetry", "reading", "language"], ["The Essays of Elia", "The Elements of Style"]],
+  ["nature", "自然环境", "其他", ["climate change", "wildlife", "oceans", "biodiversity", "forests", "birds"], ["Walden", "Nature (Emerson)"]],
+  ["society", "社会观察", "其他", ["education", "cities", "future of work", "social media", "family life", "urban life"], []],
+  ["food", "美食文化", "其他", ["food culture", "history of cooking", "coffee", "tea", "bread"], []],
+  ["exam", "雅思托福阅读", "其他", [], [], 1],
+  ["xpost", "X 精选长文", "其他", [], [], 1]
+].map(([id, n, cat, seeds, ws, ai]) => ({ id, n, cat, seeds, ws, ai: !!ai }));
 const DBMAP = Object.fromEntries(DBOARDS.map(b => [b.id, b]));
-const DSRC = { gu: "The Guardian", wp: "Wikipedia", web: "网络精选" };
-const DWEB_DOMAINS = ["aeon.co", "psyche.co", "nautil.us", "quantamagazine.org", "theguardian.com", "bbc.com", "smithsonianmag.com", "theconversation.com", "knowablemagazine.org", "noemamag.com", "npr.org", "atlasobscura.com", "undark.org", "lithub.com", "longreads.com", "scientificamerican.com", "technologyreview.com", "hbr.org", "newscientist.com", "nationalgeographic.com"];
-const DSC_DEF = { b: [], minW: 1200, cap: 4000, src: { gu: 1, wp: 1, web: 1 }, gk: "", seen: [], last: null, q: "" };
+const DSRC = { gu: "The Guardian", wp: "Wikipedia", ws: "Wikisource", web: "网络精选" };
+const DTYPE = { exam: "exam", x: "x", classic: "classic", essay: "web", magazine: "web", science: "web", history: "web", news: "news" };
+const DSC_DEF = { b: [], minW: 1200, cap: 4000, src: { gu: 1, wp: 1, ws: 1 }, auto: 1, aiq: 0, gk: "", seen: [], last: null, q: "" };
 let DSC = null, DS = { busy: false, steps: [], err: "", warn: [], ctl: null, setOpen: false, busyK: "" };
-function dsc() { if (!DSC) { DSC = Object.assign({}, DSC_DEF, LS.get("disc") || {}); DSC.src = Object.assign({}, DSC_DEF.src, DSC.src || {}); if (!Array.isArray(DSC.seen)) DSC.seen = []; if (!Array.isArray(DSC.b)) DSC.b = []; } return DSC; }
+function dsc() { if (!DSC) { DSC = Object.assign({}, DSC_DEF, LS.get("disc") || {}); DSC.src = Object.assign({}, DSC_DEF.src, DSC.src || {}); delete DSC.src.web; if (!Array.isArray(DSC.seen)) DSC.seen = []; if (!Array.isArray(DSC.b)) DSC.b = []; } return DSC; }
 function dscSave() { const d = dsc(); if (d.seen.length > 400) d.seen = d.seen.slice(-400); LS.set("disc", d); }
 const guKey = () => (dsc().gk || "").trim() || "test";
-const dWords = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "") + "k" : String(n);
 const dPlain = h => { if (!h) return ""; const d = new DOMParser().parseFromString("<div>" + h + "</div>", "text/html"); return (d.body.textContent || "").replace(/\s+/g, " ").trim(); };
-function dWebOK() { if (!PWA) return false; const c = aiCfg(); if (!c.key || AI_RT.noWeb) return false; const fmt = (AI_PRESETS[c.prov] || AI_PRESETS.custom)[1]; return fmt === "anthropic" || /dashscope|aliyuncs/i.test(c.base || ""); }
+function dWebOK() { return PWA && !AI_RT.noWeb && !!aiPick("web"); }
 function dKnown() { const s = new Set(dsc().seen); Object.values(ITEMS).forEach(m => { if (m.src) s.add(m.src); }); return s; }
 
 async function dGet(url, ms, sig) {
@@ -3966,134 +4105,210 @@ async function dGet(url, ms, sig) {
 }
 const dSleep = (ms, sig) => new Promise((res, rej) => { const t = setTimeout(res, ms); if (sig) sig.addEventListener("abort", () => { clearTimeout(t); rej({ code: "abort", message: "已停止" }); }, { once: true }); });
 
-/* --- sources --- */
+/* --- direct sources (browser → official APIs, no AI) --- */
+const D_GU_BADSEC = /^(football|sport|fashion|crosswords|games|tv-and-radio|media|stage|global-development-professionals-network)$/;
+const D_GU_BADT = /\b(quiz|crossword|live|as it happened|letters?|corrections and clarifications|obituary|podcast|in pictures|photographs|recipes?|horoscope|what to watch|the week in|briefing|newsletter)\b/i;
 async function dGuardian(q, b, sig) {
   const p = new URLSearchParams({ q: q.q, type: "article", "page-size": "15", "order-by": "relevance", "show-fields": "headline,trailText,standfirst,wordcount,byline", "show-tags": "series", "api-key": guKey() });
   const j = await dGet("https://content.guardianapis.com/search?" + p, 15000, sig);
   return (((j || {}).response || {}).results || []).map(r => {
     const f = r.fields || {}, lr = (r.tags || []).some(t => t.id === "news/series/the-long-read");
-    return { k: "gu:" + r.id, src: "gu", id: r.id, url: r.webUrl, title: dPlain(f.headline || r.webTitle), by: dPlain(f.byline || ""), en: dPlain(f.standfirst || f.trailText || ""), words: +f.wordcount || 0, date: (r.webPublicationDate || "").slice(0, 10), lr, b: b ? b.id : "", q: q.q };
-  }).filter(x => x.url && x.title);
+    return { k: "gu:" + r.id, src: "gu", st: "news", id: r.id, url: r.webUrl, title: dPlain(f.headline || r.webTitle), by: dPlain(f.byline || ""), pub: "The Guardian", en: dPlain(f.standfirst || f.trailText || ""), words: +f.wordcount || 0, date: (r.webPublicationDate || "").slice(0, 10), lr, sec: r.sectionId || "", b: b ? b.id : "", q: q.q };
+  }).filter(x => x.url && x.title && !D_GU_BADSEC.test(x.sec) && !D_GU_BADT.test(x.title));
 }
 async function dWiki(q, b, sig, tpl) {
   const p = new URLSearchParams({ action: "query", list: "search", srsearch: q.q + ' hastemplate:"' + tpl + '"', srlimit: "6", srprop: "wordcount", format: "json", formatversion: "2", origin: "*" });
   const j = await dGet("https://en.wikipedia.org/w/api.php?" + p, 15000, sig);
-  return (((j || {}).query || {}).search || []).map(r => ({ k: "wp:" + r.title, src: "wp", id: r.title, url: "https://en.wikipedia.org/wiki/" + encodeURIComponent(r.title.replace(/ /g, "_")), title: r.title, by: "Wikipedia", en: "", words: r.wordcount || 0, fa: tpl === "Featured article", b: b ? b.id : "", q: q.q }));
+  return (((j || {}).query || {}).search || []).map(r => ({ k: "wp:" + r.title, src: "wp", st: "wiki", id: r.title, url: "https://en.wikipedia.org/wiki/" + encodeURIComponent(r.title.replace(/ /g, "_")), title: r.title, by: "Wikipedia", pub: "Wikipedia", en: "", words: r.wordcount || 0, fa: tpl === "Featured article", b: b ? b.id : "", q: q.q }));
+}
+const D_WS_BAD = /(\bv\.\s|\bAct\b|Statutes|Congressional|Report of|Treaty|Constitution of|\bCode\b|Opinion of|Proceedings|Index|Versions|disambiguation|Encyclop|Dictionary|Catholic Encyclopedia|Popular Science Monthly|Ante-Nicene|Translation:|Portal:)/i;
+async function dWikisource(work, b, sig, minW) {
+  const p = new URLSearchParams({ action: "query", list: "search", srsearch: 'intitle:"' + work.replace(/"/g, "") + '"', srnamespace: "0", srlimit: "15", srprop: "wordcount|snippet", format: "json", formatversion: "2", origin: "*" });
+  const j = await dGet("https://en.wikisource.org/w/api.php?" + p, 15000, sig);
+  const rs = (((j || {}).query || {}).search || []).filter(r => !D_WS_BAD.test(r.title) && r.wordcount >= Math.min(minW, 900) && r.wordcount <= 30000);
+  rs.sort((x, y) => (x.title.includes("/") ? 0 : 1) - (y.title.includes("/") ? 0 : 1) || Math.random() - 0.5);
+  return rs.slice(0, 2).map(r => {
+    const parts = r.title.split("/"), nice = parts.length > 1 ? parts[0].replace(/\s*\([^)]*\)$/, "") + " — " + parts.slice(1).join(" · ") : r.title;
+    return { k: "ws:" + r.title, src: "ws", st: "classic", id: r.title, url: "https://en.wikisource.org/wiki/" + encodeURIComponent(r.title.replace(/ /g, "_")), title: nice, by: work, pub: "Wikisource", en: dPlain(r.snippet).replace(/^\W+/, ""), words: r.wordcount || 0, b: b ? b.id : "", q: work, classic: 1 };
+  });
 }
 async function dWikiLeads(items, sig) {
   const ws = items.filter(x => x.src === "wp" && !x.en).slice(0, 20); if (!ws.length) return;
   const p = new URLSearchParams({ action: "query", prop: "extracts", exintro: "1", explaintext: "1", exsentences: "2", exlimit: "20", titles: ws.map(x => x.id).join("|"), format: "json", formatversion: "2", origin: "*", redirects: "1" });
   try { const j = await dGet("https://en.wikipedia.org/w/api.php?" + p, 12000, sig); const m = {}; (((j || {}).query || {}).pages || []).forEach(pg => { m[pg.title] = (pg.extract || "").replace(/\s*\([^()]*\)/g, "").replace(/\s+/g, " ").trim(); }); ws.forEach(x => { if (m[x.id]) x.en = m[x.id]; }); } catch (e) {}
 }
-async function dWeb(boards, extra, sig) {
-  const d = dsc(), names = boards.map(b => b.n + "（" + b.id + "）").join("、"), done = Object.values(ITEMS).slice(-12).map(m => m.title).join("；");
-  const prompt = `请用网络搜索，找 6 篇值得英语学习者精读的高质量英文长文。
+
+/* --- AI web search (any source, quality first) --- */
+async function dWeb(boards, extra, sig, n) {
+  const d = dsc(), names = boards.map(b => b.n + "（" + b.id + "）").join("、"), done = Object.values(ITEMS).slice(-15).map(m => m.title).join("；");
+  const wantExam = boards.some(b => b.id === "exam"), wantX = boards.some(b => b.id === "xpost");
+  const prompt = `请用网络搜索，为英语学习者找 ${n || 6} 篇真正值得精读的高质量英文文章。
 兴趣板块：${names}${extra ? "\n额外关注：" + extra : ""}
-要求：正文至少 ${d.minW} 词（理想 ${d.minW}–${d.cap} 词）；来自有编辑把关的刊物（深度报道、随笔、科普长文），不要新闻快讯、榜单、广告软文；免费可读、无硬付费墙；观点有深度、语言规范；不同篇目话题和来源尽量分散。${done ? "\n避免与这些已读篇目重复：" + done : ""}
-只收录你在搜索结果里真实看到的文章链接，不要编造。
-输出 JSON：{"items":[{"title":"英文原标题","url":"文章链接","source":"刊物名","words":估计词数(整数),"date":"YYYY-MM-DD 或空","b":"所属板块 id","zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`;
-  const r = await Cloud.sample.json(prompt, { web: true, maxTokens: 2600, temp: 0.3, signal: sig });
+来源不限，只求质量：顶级刊物的深度报道与长篇随笔、科普长文、学者或业内专家在 X（Twitter）上发的高质量长帖或长推文串、雅思 / 托福 / GRE 等考试的真题或高质量阅读文章、经典小说和名著的章节、经典散文与演讲、历史评论、公开课讲稿等都可以。${wantExam ? "\n本次一定要包含雅思或托福阅读文章（来自正规备考或官方资源，阅读文章正文至少 700 词）。" : ""}${wantX ? "\n本次一定要包含 X 上专家或知名作者的高质量长文 / 长推文串（附原帖链接）。" : ""}
+质量要求：观点有深度或信息密度高、语言规范地道、作者或刊物可信；不要内容农场、营销软文、新闻快讯、榜单、AI 拼凑的文章、标题党。正文至少 ${d.minW} 词（考试阅读至少 700 词，X 长文至少 400 词）；尽量免费可读、无硬付费墙；话题和来源尽量分散。${done ? "\n避免与这些已读篇目重复：" + done : ""}
+只收录你在搜索结果里真实看到的链接，不要编造。
+输出 JSON：{"items":[{"title":"英文原标题","url":"链接","source":"刊物 / 网站 / 作者","type":"essay/magazine/science/history/classic/exam/x/news 之一","words":估计词数(整数),"date":"YYYY-MM-DD 或空","b":"所属板块 id","zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`;
+  const r = await Cloud.sample.json(prompt, { task: "web", web: true, maxTokens: 3000, temp: 0.3, signal: sig });
   const known = dKnown();
-  return ((r && r.items) || []).filter(x => x && /^https?:\/\//.test(x.url || "") && x.title && !known.has(x.url)).slice(0, 8).map(x => {
+  return ((r && r.items) || []).filter(x => x && /^https?:\/\//.test(x.url || "") && x.title && !known.has(x.url)).slice(0, 10).map(x => {
     let src = "web", id = "", url = String(x.url).trim();
     const gm = url.match(/^https?:\/\/(?:www\.)?theguardian\.com\/([^?#]+)/); if (gm) { src = "gu"; id = gm[1].replace(/\/$/, ""); }
     const wm = url.match(/^https?:\/\/en\.(?:m\.)?wikipedia\.org\/wiki\/([^?#]+)/); if (wm) { src = "wp"; id = decodeURIComponent(wm[1]).replace(/_/g, " "); }
-    return { k: src + ":" + (id || url), src, id, url, title: String(x.title).slice(0, 160), by: String(x.source || "").slice(0, 40), en: "", words: Math.round(+x.words || 0), date: String(x.date || "").slice(0, 10), b: DBMAP[x.b] ? x.b : (boards[0] || {}).id, zh: x.zh || "", sum: x.sum || "", why: x.why || "", lv: /^[ABC][12]$/.test(x.lv || "") ? x.lv : "", ai: 1, viaWeb: 1 };
+    const sm = url.match(/^https?:\/\/en\.(?:m\.)?wikisource\.org\/wiki\/([^?#]+)/); if (sm) { src = "ws"; id = decodeURIComponent(sm[1]).replace(/_/g, " "); }
+    const st = src === "gu" ? "news" : src === "wp" ? "wiki" : src === "ws" ? "classic" : (/(^|\.)(x|twitter)\.com\//i.test(url) ? "x" : DTYPE[x.type] || "web");
+    return { k: src + ":" + (id || url), src, st, id, url, title: String(x.title).slice(0, 160), by: String(x.source || "").slice(0, 40), pub: String(x.source || "").slice(0, 40), en: "", words: Math.round(+x.words || 0), date: String(x.date || "").slice(0, 10), b: DBMAP[x.b] ? x.b : (boards[0] || {}).id, zh: x.zh || "", sum: x.sum || "", why: x.why || "", lv: /^[ABC][12]$/.test(x.lv || "") ? x.lv : "", ai: 1, viaWeb: 1 };
   });
+}
+/* AI without web search: plan sharper queries + classic works, then run the direct sources */
+async function dAIPlan(boards, extra, sig) {
+  const pf = aiProf(), lv = (AP_LV.find(x => x[0] === pf.lv) || [, "六级"])[1], done = Object.values(ITEMS).slice(-12).map(m => m.title).join("；");
+  const r = await Cloud.sample.json(`你是英语精读选题助手。学习者水平：${lv}。兴趣板块（id：名称）：${boards.map(b => b.id + "：" + b.n).join("，")}。${extra ? "\n学习者补充的关键词（可能是中文，请转成英文）：" + extra : ""}${done ? "\n最近读过：" + done : ""}
+请给出两类检索线索：
+1. qs：5 个英文搜索词，用于在 The Guardian 和 Wikipedia 站内检索深度长文；每个 1–4 个英文单词，具体、有话题性，覆盖不同板块，避开常见泛词。
+2. works：3 部与这些兴趣相关、已进入公有领域的经典英文作品或名篇（小说、散文、演讲、历史或哲学著作），写英文原名，用于在 Wikisource 检索全文。
+输出 JSON：{"qs":[{"q":"英文搜索词","b":"板块 id"}],"works":[{"t":"英文作品名","b":"板块 id"}]}`, { task: "disc", temp: 0.8, maxTokens: 700, signal: sig });
+  const clean = t => String(t || "").replace(/[^\w\s'’:,.-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 70);
+  return { qs: ((r && r.qs) || []).filter(x => x && /[a-z]/i.test(x.q || "")).slice(0, 6).map(x => ({ q: clean(x.q), b: DBMAP[x.b] ? x.b : boards[0].id, ai: 1 })),
+    works: ((r && r.works) || []).filter(x => x && /[a-z]/i.test(x.t || "")).slice(0, 4).map(x => ({ t: clean(x.t), b: DBMAP[x.b] ? x.b : boards[0].id })) };
+}
+async function dToEnglish(q, sig) {
+  const r = await Cloud.sample.json(`把下面的检索关键词翻译成 1–4 个英文单词的检索词，只输出 JSON：{"q":"英文检索词"}\n关键词：${q}`, { task: "disc", temp: 0, maxTokens: 120, signal: sig });
+  return r && typeof r.q === "string" ? r.q.replace(/[^\w\s'-]/g, " ").trim().slice(0, 60) : "";
 }
 
 /* --- pipeline --- */
 function dStep(t, st) { const s = DS.steps; if (st && s.length) s[s.length - 1].st = st; if (t) s.push({ t, st: "run" }); dDraw(); }
-async function dPlan(boards, extra, sig) {
-  const d = dsc();
-  if (aiOK() && PWA) {
-    try {
-      const pf = aiProf(), lv = (AP_LV.find(x => x[0] === pf.lv) || [, "六级"])[1], done = Object.values(ITEMS).slice(-12).map(m => m.title).join("；");
-      const r = await Cloud.sample.json(`你是英语精读选题助手。学习者水平：${lv}${pf.bg ? "；背景：" + pf.bg : ""}。
-兴趣板块（id：名称）：${boards.map(b => b.id + "：" + b.n).join("，")}。${extra ? "\n学习者补充的关键词（可能是中文，请转成英文）：" + extra : ""}${done ? "\n最近读过：" + done : ""}
-请为 The Guardian 和 Wikipedia 的站内检索生成 5 个英文搜索词：每个 1–4 个英文单词，具体、有话题性，容易搜到深度长文；覆盖不同板块，避开最近读过的话题，不要每次都给最常见的词。
-输出 JSON：{"qs":[{"q":"英文搜索词","b":"板块 id"}]}`, { temp: 0.8, maxTokens: 500, signal: sig });
-      const qs = ((r && r.qs) || []).filter(x => x && typeof x.q === "string" && /[a-z]/i.test(x.q)).slice(0, 6).map(x => ({ q: x.q.replace(/[^\w\s'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60), b: DBMAP[x.b] ? x.b : boards[0].id, ai: 1 }));
-      if (qs.length) return qs;
-    } catch (e) { if (e && e.code === "abort") throw e; DS.warn.push("AI 生成检索词失败，已改用板块关键词（" + ((e && e.message) || "未知错误") + "）"); }
-  }
-  const out = [], hasZh = extra && cjkRatio(extra) > 0.2;
-  if (extra && !hasZh) out.push({ q: extra.trim().slice(0, 60), b: boards[0].id, custom: 1 });
-  if (hasZh) DS.warn.push("中文关键词需要 AI 转成英文；未设置 AI 时请直接输入英文关键词。");
-  const per = Math.max(1, Math.ceil((5 - out.length) / boards.length));
-  boards.forEach(b => { const pool = b.seeds.slice().sort(() => Math.random() - 0.5); pool.slice(0, per).forEach(s => out.push({ q: s, b: b.id })); });
-  return out.slice(0, 6);
-}
 function dScore(x, d) {
-  let s = x.src === "wp" ? (x.fa ? 3 : 2) : x.src === "gu" ? (x.lr ? 3.2 : 2) : 2.5;
-  if (x.words >= d.minW && x.words <= Math.max(d.cap, d.minW) * 1.3) s += 1;
+  let s = x.src === "wp" ? (x.fa ? 3 : 2.2) : x.src === "gu" ? (x.lr ? 3.4 : 2) : x.src === "ws" ? 2.8 : 2.5;
+  if (x.words >= d.minW && x.words <= Math.max(d.cap || 6000, d.minW) * 1.3) s += 1;
   if (x.src === "gu" && x.words > 9000) s -= 1;
   return s + Math.random() * 0.6;
 }
 function dDiverse(list, n) {
   const out = [], byB = {}, bySrc = {};
-  for (const x of list) { if (out.length >= n) break; if ((byB[x.b] || 0) >= Math.ceil(n / 2) || (bySrc[x.src] || 0) >= Math.ceil(n * 0.75)) continue; out.push(x); byB[x.b] = (byB[x.b] || 0) + 1; bySrc[x.src] = (bySrc[x.src] || 0) + 1; }
+  for (const x of list) { if (out.length >= n) break; if ((byB[x.b] || 0) >= Math.ceil(n / 2) || (bySrc[x.src] || 0) >= Math.ceil(n * 0.6)) continue; out.push(x); byB[x.b] = (byB[x.b] || 0) + 1; bySrc[x.src] = (bySrc[x.src] || 0) + 1; }
   for (const x of list) { if (out.length >= n) break; if (!out.includes(x)) out.push(x); }
   return out;
 }
 async function dCurate(cands, boards, sig) {
-  const d = dsc(), pf = aiProf(), lv = (AP_LV.find(x => x[0] === pf.lv) || [, "六级"])[1];
+  const pf = aiProf(), lv = (AP_LV.find(x => x[0] === pf.lv) || [, "六级"])[1];
   const lines = cands.map((x, i) => `${i + 1}. [${DSRC[x.src]}${x.lr ? " · Long Read" : x.fa ? " · Featured" : ""} · ${x.words} words${x.date ? " · " + x.date.slice(0, 4) : ""}] ${x.title}${x.en ? " — " + x.en.slice(0, 160) : ""}`).join("\n");
-  const r = await Cloud.sample.json(`你是英语精读选文编辑。学习者水平：${lv}。兴趣板块：${boards.map(b => b.n).join("、")}。
-下面是检索到的候选文章。请挑出最多 8 篇最值得精读的：内容质量高、观点有深度、语言规范、难度适合该水平；话题和来源尽量分散；时效性强的新闻、赛事、榜单、讣告、读者来信不要选。Wikipedia 条目只选可读性强、有叙事性的。
+  const r = await Cloud.sample.json(`你是英语精读选文编辑，标准很严：宁缺毋滥。学习者水平：${lv}。兴趣板块：${boards.map(b => b.n).join("、")}。
+从下面的候选里挑出最多 8 篇真正值得精读的：内容质量高、观点有深度或信息密度高、语言规范、难度适合；时效性强的新闻、赛事、榜单、讣告、读者来信、空泛的条目不要选。宁可少选也不要凑数。
 ${lines}
-输出 JSON：{"picks":[{"i":序号,"zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`, { temp: 0.3, maxTokens: 1600, signal: sig });
+输出 JSON：{"picks":[{"i":序号,"zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`, { task: "disc", temp: 0.3, maxTokens: 1600, signal: sig });
   const used = new Set(), out = [];
   ((r && r.picks) || []).forEach(p => { const x = cands[(+p.i || 0) - 1]; if (!x || used.has(x.k)) return; used.add(x.k); out.push(Object.assign(x, { zh: String(p.zh || "").slice(0, 60), sum: String(p.sum || "").slice(0, 80), why: String(p.why || "").slice(0, 30), lv: /^[ABC][12]$/.test(p.lv || "") ? p.lv : "", ai: 1 })); });
   return out;
 }
+async function dDirect(qs, works, d, sig) {
+  const cands = []; let okGu = 0, failGu = 0;
+  const wpJobs = d.src.wp ? qs.flatMap(q => [dWiki(q, DBMAP[q.b], sig, "Featured article"), dWiki(q, DBMAP[q.b], sig, "Good article")]) : [];
+  const wsJobs = d.src.ws ? works.map(w => dWikisource(w.t, DBMAP[w.b], sig, d.minW)) : [];
+  const side = Promise.allSettled(wpJobs.concat(wsJobs));
+  if (d.src.gu) {
+    for (let i = 0; i < qs.length; i++) {
+      try { cands.push(...await dGuardian(qs[i], DBMAP[qs[i].b], sig)); okGu++; }
+      catch (e) { if (e && e.code === "abort") throw e; failGu++; if (e && (e.status === 401 || e.status === 403)) { DS.warn.push("The Guardian 拒绝了密钥（HTTP " + e.status + "），请在「来源与设置」里检查 API Key。"); break; } if (e && e.status === 429) { DS.warn.push("The Guardian 公共测试额度用完了，建议申请免费的开发者密钥（见「来源与设置」）。"); break; } }
+      if (i < qs.length - 1) await dSleep(1100, sig);
+    }
+    if (failGu && !okGu && !DS.warn.some(w => /Guardian/.test(w))) DS.warn.push("The Guardian 暂时连不上，已跳过。");
+  }
+  const rs = await side; let wpOk = 0, wsOk = 0;
+  rs.forEach((r, i) => { if (r.status === "fulfilled") { cands.push(...r.value); if (i < wpJobs.length) wpOk++; else wsOk++; } });
+  if (wpJobs.length && !wpOk) DS.warn.push("Wikipedia 暂时连不上，已跳过。");
+  if (wsJobs.length && !wsOk) DS.warn.push("Wikisource 暂时连不上，已跳过。");
+  return cands;
+}
+function dFilter(cands, d) {
+  const known = dKnown(), seenK = new Set();
+  return cands.filter(x => { if (seenK.has(x.k) || known.has(x.url)) return false; seenK.add(x.k); return (x.classic ? x.words >= Math.min(d.minW, 900) : x.words >= d.minW) && !(x.src === "gu" && x.words > 12000); });
+}
+function dPrep(boards) {
+  const d = dsc(); const qi = $("#dq"); if (qi) d.q = qi.value.trim();
+  dscSave(); DS = Object.assign(DS, { setOpen: false, ai: 0, busy: true, steps: [], err: "", warn: [], ctl: new AbortController() });
+  render(); setTimeout(() => { const el = $("#s-dres"); if (el) el.scrollIntoView({ behavior: S.set.motion ? "smooth" : "auto", block: "start" }); }, 40);
+  return DS.ctl.signal;
+}
+/* 1) 直接检索：不调用 AI */
 async function dRun() {
   const d = dsc(); if (DS.busy) return;
-  const qi = $("#dq"); if (qi) d.q = qi.value.trim();
   const boards = d.b.map(id => DBMAP[id]).filter(Boolean);
   if (!boards.length) { toast("先选至少一个兴趣板块"); return; }
-  if (!d.src.gu && !d.src.wp && !(d.src.web && dWebOK())) { toast("至少开启一个文章来源"); DS.setOpen = true; render(); return; }
-  dscSave(); DS = Object.assign(DS, { setOpen: false, busy: true, steps: [], err: "", warn: [], ctl: new AbortController() }); const sig = DS.ctl.signal;
-  render(); setTimeout(() => { const el = $("#s-dres"); if (el) el.scrollIntoView({ behavior: S.set.motion ? "smooth" : "auto", block: "start" }); }, 40);
+  const directB = boards.filter(b => !b.ai), aiB = boards.filter(b => b.ai);
+  if (aiB.length && !aiOK()) { DS.warn = []; if (!directB.length) { toast("「" + aiB.map(b => b.n).join("、") + "」需要 AI 联网搜索，请先在设置里添加 Claude 或通义千问"); return; } }
+  if (!directB.length) { dExpand(true); return; }
+  if (!d.src.gu && !d.src.wp && !d.src.ws) { toast("至少开启一个直接检索来源"); DS.setOpen = true; render(); return; }
+  const sig = dPrep(boards);
   try {
-    let cands = [], webItems = [];
-    const webP = d.src.web && dWebOK() ? dWeb(boards, d.q, sig).catch(e => { if (e && e.code === "abort") throw e; const m = (e && e.message) || ""; if (/web.?search|not enabled|enable_search|tool/i.test(m)) AI_RT.noWeb = 1; DS.warn.push("AI 联网搜索没有成功：" + (m || "未知错误") + "，已只用站内检索结果。"); return []; }) : null;
-    if (webP) webP.catch(() => {});
-    if (d.src.gu || d.src.wp) {
-      dStep(aiOK() ? "AI 正在根据兴趣板块生成检索词" : "根据兴趣板块准备检索词");
-      const qs = await dPlan(boards, d.q, sig);
-      dStep("检索 " + [d.src.gu ? "The Guardian 深度报道" : "", d.src.wp ? "Wikipedia 优质条目" : ""].filter(Boolean).join(" 与 ") + "：" + qs.map(x => x.q).join(" · "), "ok");
-      let fails = 0, okN = 0;
-      const wpJobs = d.src.wp ? qs.flatMap(q => [dWiki(q, DBMAP[q.b], sig, "Featured article"), dWiki(q, DBMAP[q.b], sig, "Good article")]) : [];
-      const wpAll = Promise.allSettled(wpJobs);
-      if (d.src.gu) {
-        for (let i = 0; i < qs.length; i++) {
-          try { const rs = await dGuardian(qs[i], DBMAP[qs[i].b], sig, !qs[i].ai && !qs[i].custom); cands.push(...rs); okN++; }
-          catch (e) { if (e && e.code === "abort") throw e; fails++; if (e && (e.status === 401 || e.status === 403)) { DS.warn.push("The Guardian 拒绝了密钥（HTTP " + e.status + "），请在「来源与篇幅」里检查 API Key。"); break; } if (e && e.status === 429) { DS.warn.push("The Guardian 公共测试额度用完了，建议申请免费的开发者密钥（见「来源与篇幅」）。"); break; } }
-          if (i < qs.length - 1) await dSleep(1100, sig);
-        }
-        if (fails && !okN && !DS.warn.some(w => /Guardian/.test(w))) DS.warn.push("The Guardian 暂时连不上，已跳过。");
-      }
-      const wr = await wpAll; let wpOk = 0; wr.forEach(r => { if (r.status === "fulfilled") { cands.push(...r.value); wpOk++; } });
-      if (d.src.wp && wpJobs.length && !wpOk) DS.warn.push("Wikipedia 暂时连不上，已跳过。");
+    let extra = d.q, qs = [], works = [];
+    if (extra && cjkRatio(extra) > 0.2) {
+      if (aiOK()) { dStep("把中文关键词转成英文"); try { extra = await dToEnglish(extra, sig); } catch (e) { if (e && e.code === "abort") throw e; extra = ""; } dStep("", "ok"); }
+      else { extra = ""; DS.warn.push("中文关键词需要 AI 转成英文；未设置 AI 时请直接输入英文关键词。"); }
     }
-    if (webP) { dStep("AI 联网搜索其他优质刊物（Aeon、Quanta、BBC Future 等）", DS.steps.length ? "ok" : undefined); webItems = await webP; }
-    const known = dKnown(), seenK = new Set();
-    cands = cands.filter(x => { if (seenK.has(x.k) || known.has(x.url)) return false; seenK.add(x.k); return x.words >= d.minW && !(x.src === "gu" && x.words > 12000); });
-    if (!cands.length && !webItems.length) throw new Error(DS.warn.length ? "没有拿到可用的文章" : "没有找到够长的新文章，换几个板块或关键词再试");
-    dStep("找到 " + (cands.length + webItems.length) + " 篇够长的候选，" + (aiOK() ? "AI 正在挑选和写简介" : "正在按来源质量与篇幅排序"), "ok");
+    if (extra) qs.push({ q: extra.slice(0, 60), b: directB[0].id, custom: 1 });
+    const per = Math.max(1, Math.ceil((5 - qs.length) / directB.length));
+    directB.forEach(b => { b.seeds.slice().sort(() => Math.random() - 0.5).slice(0, per).forEach(s => qs.push({ q: s, b: b.id })); });
+    qs = qs.slice(0, 6);
+    directB.filter(b => b.ws.length).forEach(b => b.ws.slice().sort(() => Math.random() - 0.5).slice(0, b.id === "classic" ? 3 : 1).forEach(t => works.push({ t, b: b.id })));
+    works = works.slice(0, 5);
+    dStep("直接检索（不调用 AI）：" + [d.src.gu ? "The Guardian 深度报道" : "", d.src.wp ? "Wikipedia 优质条目" : "", d.src.ws && works.length ? "Wikisource 经典原著" : ""].filter(Boolean).join("、"));
+    let cands = dFilter(await dDirect(qs, works, d, sig), d);
+    dStep("找到 " + cands.length + " 篇够长的候选，按来源质量与篇幅排序", "ok");
     cands.sort((a, b) => dScore(b, d) - dScore(a, d));
+    const pool = dDiverse(cands, 24); await dWikiLeads(pool, sig);
     let picks = [];
-    const pool = dDiverse(cands, 24);
-    await dWikiLeads(pool, sig);
-    if (aiOK() && pool.length) { try { picks = await dCurate(pool, boards, sig); } catch (e) { if (e && e.code === "abort") throw e; DS.warn.push("AI 选文失败，已按来源质量与篇幅排序（" + ((e && e.message) || "未知错误") + "）"); } }
-    if (!picks.length) picks = dDiverse(cands, 8);
-    const keys = new Set(picks.map(x => x.k)); webItems.forEach(x => { if (!keys.has(x.k) && !known.has(x.url)) { picks.push(x); keys.add(x.k); } });
-    d.last = { at: Date.now(), items: picks.slice(0, 12) };
+    if (d.aiq && aiOK() && pool.length) { dStep("AI 复核质量、写中文简介", "ok"); try { picks = await dCurate(pool, boards, sig); } catch (e) { if (e && e.code === "abort") throw e; DS.warn.push("AI 复核失败，已按来源质量排序（" + ((e && e.message) || "未知错误") + "）"); } }
+    if (!picks.length) picks = dDiverse(cands, 10);
+    d.last = { at: Date.now(), items: picks, ai: 0 };
     dStep("", "ok"); DS.busy = false; dscSave();
+    const needAI = boards.some(b => b.ai), few = picks.length < 5;
+    if (needAI && !aiOK()) DS.warn.push("「" + aiB.map(b => b.n).join("、") + "」只能靠 AI 联网搜索：在设置 → AI 模型里添加 Claude 或通义千问后再试。");
+    if (d.auto && aiOK() && (few || needAI)) { DS.warn.push(few ? "直接检索只找到 " + picks.length + " 篇，已自动用 AI 扩大搜索。" : "「" + boards.filter(b => b.ai).map(b => b.n).join("、") + "」需要 AI 联网搜索，已自动开始。"); render(); return dExpand(true); }
+    if (!picks.length) DS.err = "直接检索没有找到够长的新文章" + (aiOK() ? "，可以点「AI 扩大搜索」" : "，换几个板块或关键词再试");
   } catch (e) {
     DS.busy = false; if (DS.steps.length) DS.steps[DS.steps.length - 1].st = "err";
     DS.err = e && e.code === "abort" ? "已停止检索。" : "检索失败：" + ((e && e.message) || "请检查网络后重试");
+  }
+  render();
+}
+/* 2) AI 扩大搜索：有联网模型 → 不限来源联网搜索；否则 → AI 规划检索词和经典作品，再直接检索 */
+async function dExpand(chained) {
+  const d = dsc(); if (DS.busy && !chained) return;
+  const boards = d.b.map(id => DBMAP[id]).filter(Boolean);
+  if (!boards.length) { toast("先选至少一个兴趣板块"); return; }
+  if (!aiOK()) { toast("AI 扩大搜索需要先在设置里添加 AI 模型"); return; }
+  const keepWarn = DS.warn.slice(), sig = dPrep(boards); DS.warn = keepWarn; DS.ai = 1;
+  const prev = ((d.last || {}).items || []).slice(), known = dKnown();
+  let add = [];
+  try {
+    if (dWebOK()) {
+      dStep("AI 联网搜索（" + aiPick("web").name + "）：不限来源，深度报道、随笔、考试阅读、X 长文、经典名著都在范围内");
+      try { add = await dWeb(boards, d.q, sig, boards.some(b => b.ai) ? 8 : 6); }
+      catch (e) { if (e && e.code === "abort") throw e; const m = (e && e.message) || ""; if (/web.?search|not enabled|enable_search|tool/i.test(m)) AI_RT.noWeb = 1; DS.warn.push("AI 联网搜索没有成功：" + (m || "未知错误") + "。"); }
+      dStep("", add.length ? "ok" : "err");
+    }
+    if (add.length < 3) {
+      if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Claude 或通义千问），可在设置 → AI 模型里添加并分配给「联网搜索」。");
+      const directB = boards.filter(b => !b.ai);
+      if (directB.length) {
+        dStep("AI 规划更精准的检索词和经典作品（" + aiPick("disc").name + "）");
+        const plan = await dAIPlan(directB, d.q, sig);
+        dStep("按 AI 的线索检索：" + plan.qs.map(x => x.q).concat(plan.works.map(w => "《" + w.t + "》")).join(" · "), "ok");
+        let c = dFilter(await dDirect(plan.qs, plan.works, d, sig), d).filter(x => !prev.some(p => p.k === x.k));
+        c.sort((a, b) => dScore(b, d) - dScore(a, d)); const pool = dDiverse(c, 20); await dWikiLeads(pool, sig);
+        let picks = []; if (pool.length) { try { picks = await dCurate(pool, boards, sig); } catch (e) { if (e && e.code === "abort") throw e; } }
+        add = add.concat(picks.length ? picks : dDiverse(c, 6));
+        dStep("", "ok");
+      }
+    }
+    const keys = new Set(prev.map(x => x.k)), fresh = add.filter(x => !keys.has(x.k) && !known.has(x.url));
+    d.last = { at: Date.now(), items: fresh.concat(prev).slice(0, 24), ai: 1 };
+    DS.busy = false; dscSave();
+    if (!fresh.length) DS.err = "AI 扩大搜索没有找到新的文章，换几个板块或关键词再试。"; else toast("AI 新找到 " + fresh.length + " 篇");
+  } catch (e) {
+    DS.busy = false; if (DS.steps.length) DS.steps[DS.steps.length - 1].st = "err";
+    DS.err = e && e.code === "abort" ? "已停止检索。" : "AI 扩大搜索失败：" + ((e && e.message) || "请检查网络后重试");
   }
   render();
 }
@@ -4105,6 +4320,15 @@ function dCap(paras, cap) {
   const all = paras.reduce((n, p) => n + p.split(/\s+/).length, 0); if (!cap || all <= cap * 1.15) return { paras, all, cut: 0 };
   const out = []; let n = 0; for (const p of paras) { out.push(p); n += p.split(/\s+/).length; if (n >= cap) break; }
   return { paras: out, all, cut: n };
+}
+async function dWsPage(title) {
+  const p = new URLSearchParams({ action: "parse", page: title, prop: "text|links", redirects: "1", format: "json", formatversion: "2", origin: "*" });
+  const j = await dGet("https://en.wikisource.org/w/api.php?" + p, 20000);
+  const pr = (j || {}).parse || {}, doc = new DOMParser().parseFromString(pr.text || "", "text/html");
+  doc.querySelectorAll("style,script,table,sup,.reference,.references,.mw-editsection,.ws-noexport,#headertemplate,.wst-header,.ws-header,.pagenum,.ws-pagenum,[class*='pagenum'],.noprint,.wst-sidenote,.sidenote,.mw-references-wrap").forEach(n => n.remove());
+  const paras = Array.from(doc.querySelectorAll("p")).map(n => n.textContent.replace(/\s+/g, " ").trim()).filter(t => t.split(/\s+/).length >= 8);
+  const subs = (pr.links || []).map(l => l.title || "").filter(t => t.startsWith(pr.title + "/") && !/\/(Index|Contents|Preface|Title|Introduction)$/i.test(t));
+  return { title: pr.title || title, paras, subs };
 }
 async function dFullText(it) {
   if (it.src === "gu") {
@@ -4129,13 +4353,19 @@ async function dFullText(it) {
     }
     return { title: pg.title || it.title, by: "Wikipedia", paras, lic: "来源：Wikipedia（CC BY-SA 4.0）" };
   }
+  if (it.src === "ws") {
+    let pg = await dWsPage(it.id), words = pg.paras.join(" ").split(/\s+/).length;
+    if (words < 400 && pg.subs.length) { const sub = await dWsPage(pg.subs[0]); if (sub.paras.length) pg = sub; }
+    const nice = pg.title.includes("/") ? pg.title.split("/")[0] + " — " + pg.title.split("/").slice(1).join(" · ") : pg.title;
+    return { title: nice, by: it.by || "", paras: pg.paras, lic: "来源：Wikisource（公有领域作品）" };
+  }
   return null;
 }
 async function dImport(k) {
   const d = dsc(), it = ((d.last || {}).items || []).find(x => x.k === k); if (!it || DS.busyK) return;
   const b = DBMAP[it.b] || {};
   if (it.src === "web") {
-    impReset({ mode: "paste", titleLocked: true, title: it.title, src: it.url, cat: b.cat || "其他", speaker: it.by || "" });
+    impReset({ mode: "paste", titleLocked: true, title: it.title, src: it.url, cat: b.cat || "其他", speaker: it.pub || it.by || "", stype: it.st || "web" });
     go("imp"); try { window.open(it.url, "_blank", "noopener"); } catch (e) {}
     toast("在打开的网页里全选复制正文，回到这里粘贴后点「识别内容」"); return;
   }
@@ -4144,50 +4374,62 @@ async function dImport(k) {
     const [r] = await Promise.all([dFullText(it), ensureFull()]);
     if (!r || r.paras.length < 3) throw new Error("没有取到正文");
     const c = dCap(r.paras, d.cap);
-    impReset({ mode: "disc", titleLocked: true, title: (r.title || it.title).slice(0, 80), src: it.url, cat: b.cat || "其他", speaker: r.by || "", name: DSRC[it.src] });
+    impReset({ mode: "disc", titleLocked: true, title: (r.title || it.title).slice(0, 80), src: it.url, cat: b.cat || "其他", speaker: r.by || "", name: DSRC[it.src], stype: it.st });
     IMP.raw = c.paras.join("\n\n"); IMP.kind = "text"; impPrep();
-    IMP.dnote = r.lic + (c.cut ? `。原文约 ${c.all} 词，已按「篇幅上限」截取前 ${c.cut} 词（在段落处截断）；可在发现页「来源与篇幅」里改成「全文」。` : "。");
+    IMP.dnote = r.lic + (c.cut ? `。原文约 ${c.all} 词，已按「导入上限」截取前 ${c.cut} 词（在段落处截断）；可在发现页「来源与设置」里改成「全文」。` : "。");
     if (!d.seen.includes(it.url)) d.seen.push(it.url); if (d.last) d.last.items = d.last.items.filter(x => x.k !== it.k); dscSave();
     DS.busyK = ""; go("imp"); setTimeout(() => { const el = $("#s-prev"); if (el) el.scrollIntoView({ behavior: "auto", block: "start" }); }, 60);
   } catch (e) { DS.busyK = ""; dDraw(); toast("导入失败：" + ((e && e.message) || "请检查网络") + "。可以点「原文」复制后用粘贴导入。"); }
 }
 
 /* --- view --- */
+function dBadge(x) {
+  const t = SRCT[x.st] || SRCT.web;
+  const sub = x.src === "gu" ? (x.lr ? "The Guardian · 长读" : "The Guardian") : x.src === "wp" ? (x.fa ? "Wikipedia · 特色条目" : "Wikipedia · 优良条目") : x.src === "ws" ? "Wikisource" : (x.pub || "");
+  return `<span class="stag" style="--h:${t[1]}">${t[0]}</span>${sub ? `<span class="dpub">${esc(sub)}</span>` : ""}`;
+}
 function dCard(x) {
   const b = DBMAP[x.b], mins = x.words ? Math.max(1, Math.round(x.words / 180)) : 0, busy = DS.busyK === x.k;
-  const badge = x.src === "gu" ? (x.lr ? "The Guardian · 长读" : "The Guardian") : x.src === "wp" ? (x.fa ? "Wikipedia · 特色条目" : "Wikipedia · 优良条目") : (x.by || "网络精选");
-  return `<div class="dcard"><div class="dmeta"><span class="dsrc ${x.src}">${esc(badge)}</span>${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}</div>
+  return `<div class="dcard"><div class="dmeta">${dBadge(x)}${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}${x.ai ? `<span class="dai1">${x.viaWeb ? "AI 联网" : "AI 精选"}</span>` : ""}</div>
   <h3 lang="en">${esc(x.title)}</h3>${x.zh ? `<div class="dzh">${esc(x.zh)}</div>` : ""}
   ${x.sum ? `<p class="dsum">${esc(x.sum)}</p>` : x.en ? `<p class="dsum" lang="en">${esc(x.en.length > 220 ? x.en.slice(0, 220).replace(/\s+\S*$/, "") + "…" : x.en)}</p>` : ""}
   ${x.why ? `<div class="dwhy">${I.spark}<span>${esc(x.why)}</span></div>` : ""}
   <div class="dacts"><button class="btn sm" data-act="dimp" data-k="${esc(x.k)}" ${DS.busyK ? "disabled" : ""}>${busy ? "正在获取正文…" : x.src === "web" ? "打开原文，复制导入" : "导入精读"}</button><a class="btn sm ghost" href="${esc(x.url)}" target="_blank" rel="noopener">原文</a><button class="linkbtn" data-act="dskip" data-k="${esc(x.k)}">不感兴趣</button></div></div>`;
 }
+function dExpandBtn() {
+  if (!aiOK()) return `<div class="dmore"><span class="muted">想找考试阅读、X 长文或更多来源？</span><button class="linkbtn" data-act="go" data-v="prefs" data-a="s-ai">添加 AI 模型后可扩大搜索</button></div>`;
+  return `<div class="dmore"><button class="btn ghost" data-act="dexp" ${DS.busy ? "disabled" : ""}>${I.spark}AI 扩大搜索${dWebOK() ? "（联网，不限来源）" : ""}</button><span class="faint">${dWebOK() ? "深度报道、随笔、雅思托福阅读、X 长文、经典名著都在范围内" : "当前模型不能联网：AI 会规划更精准的检索词和经典作品再检索"}</span></div>`;
+}
 function dResHTML() {
   const d = dsc();
-  if (DS.busy || DS.steps.length && DS.err) return `<div class="panel dprog"><div class="sechead" style="margin:0 0 6px"><h3>${DS.busy ? "正在为你找文章…" : "没有完成"}</h3>${DS.busy ? '<button class="btn sm ghost" data-act="dstop">停止</button>' : ""}</div>
+  const prog = DS.busy || DS.steps.length && DS.err ? `<div class="panel dprog"><div class="sechead" style="margin:0 0 6px"><h3>${DS.busy ? (DS.ai ? "AI 正在扩大搜索…" : "正在直接检索…") : "没有完成"}</h3>${DS.busy ? '<button class="btn sm ghost" data-act="dstop">停止</button>' : ""}</div>
     <ol class="dsteps">${DS.steps.map(s => `<li class="${s.st}"><i>${s.st === "ok" ? "✓" : s.st === "err" ? "!" : ""}</i><span>${esc(s.t)}</span></li>`).join("")}</ol>
-    ${DS.err ? `<div class="note dbad">${esc(DS.err)}</div>` : ""}${DS.warn.map(w => `<div class="note">${esc(w)}</div>`).join("")}</div>`;
+    ${DS.err ? `<div class="note dbad">${esc(DS.err)}</div>` : ""}${DS.warn.map(w => `<div class="note">${esc(w)}</div>`).join("")}</div>` : "";
   const L = d.last, kn = dKnown(), items = ((L && L.items) || []).filter(x => !kn.has(x.url));
-  if (!items.length) return DS.err ? `<div class="note dbad">${esc(DS.err)}</div>` : `<div class="empty">选好兴趣板块，点「帮我找文章」。每次都会换一批新的检索词，读过或标记不感兴趣的文章不会再出现。</div>`;
+  if (DS.busy) return prog + (items.length ? `<div class="dgrid" style="opacity:.55">${items.map(dCard).join("")}</div>` : "");
+  if (!items.length) return prog || (DS.err ? `<div class="note dbad">${esc(DS.err)}</div>` : `<div class="empty">选好兴趣板块，点「直接检索」：从 The Guardian、Wikipedia、Wikisource 找 ${d.minW} 词以上的文章，不调用 AI。结果不够时会自动用 AI 扩大搜索。</div>`) + (d.b.length ? dExpandBtn() : "");
   const ago = Math.round((Date.now() - L.at) / 60000), when = ago < 1 ? "刚刚" : ago < 60 ? ago + " 分钟前" : ago < 1440 ? Math.round(ago / 60) + " 小时前" : Math.round(ago / 1440) + " 天前";
-  return `${DS.warn.map(w => `<div class="note" style="margin-bottom:8px">${esc(w)}</div>`).join("")}<div class="sechead" style="margin:4px 0 0"><h3>为你找到 ${items.length} 篇</h3><span class="muted" style="font-size:12px">${when} · <button class="linkbtn" data-act="dgo">换一批</button></span></div>
-  <div class="dgrid">${items.map(dCard).join("")}</div>
-  <div class="faint" style="font-size:11.5px;margin-top:10px">「导入精读」会抓取正文并进入导入预览，确认后即可生成精读推送。The Guardian 文章仅供个人学习；Wikipedia 内容采用 CC BY-SA 4.0 协议。</div>`;
+  return `${prog || DS.warn.map(w => `<div class="note" style="margin-bottom:8px">${esc(w)}</div>`).join("")}<div class="sechead" style="margin:4px 0 0"><h3>为你找到 ${items.length} 篇</h3><span class="muted" style="font-size:12px">${when} · <button class="linkbtn" data-act="dgo">换一批</button></span></div>
+  <div class="dgrid">${items.map(dCard).join("")}</div>${dExpandBtn()}
+  <div class="faint" style="font-size:11.5px;margin-top:10px">「导入精读」会抓取正文并进入导入预览，确认后即可生成精读推送。The Guardian 文章仅供个人学习；Wikipedia 内容采用 CC BY-SA 4.0；Wikisource 为公有领域作品。</div>`;
 }
 function dDraw() { const el = $("#s-dres"); if (el && VIEW === "disc") el.innerHTML = dResHTML(); }
 function vDisc() {
   if (!FULL) return `<div class="empty">发现文章需要在 App 版中使用。</div>`;
-  const d = dsc(), web = dWebOK(), c = aiCfg(), aiName = c.key ? (AI_PRESETS[c.prov] || AI_PRESETS.custom)[0] : "";
+  const d = dsc(), web = dWebOK();
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, t]) => `<button class="${d[k] === v ? "on" : ""}" data-act="dset" data-k="${k}" data-v="${v}">${t}</button>`).join("")}</div>`;
-  const tg = (k, t, sub, dis) => `<label class="dtog ${dis ? "dis" : ""}"><input type="checkbox" data-dsrc="${k}" ${d.src[k] && !dis ? "checked" : ""} ${dis ? "disabled" : ""}><span><b>${t}</b><em>${sub}</em></span></label>`;
-  return `<div class="sechead"><h2>发现文章</h2><span class="muted">按兴趣找高质量英文长文</span></div>
+  const tg = (k, t, sub, dis, on) => `<label class="dtog ${dis ? "dis" : ""}"><input type="checkbox" ${k.startsWith("opt:") ? `data-dopt="${k.slice(4)}"` : `data-dsrc="${k}"`} ${on && !dis ? "checked" : ""} ${dis ? "disabled" : ""}><span><b>${t}</b><em>${sub}</em></span></label>`;
+  const boardBtn = b => `<button class="topic ${d.b.includes(b.id) ? "on" : ""} ${b.ai ? "aib" : ""}" data-act="dboard" data-b="${b.id}" aria-pressed="${d.b.includes(b.id)}">${b.n}${b.ai ? '<i>AI</i>' : ""}</button>`;
+  return `<div class="sechead"><h2>发现文章</h2><span class="muted">先直接检索，不够再用 AI 扩大</span></div>
   <div class="panel dpanel" id="s-dint">
     <div class="dlab">兴趣板块 <em class="muted">可多选 · 已选 ${d.b.length}</em></div>
-    <div class="topics dboards">${DBOARDS.map(b => `<button class="topic ${d.b.includes(b.id) ? "on" : ""}" data-act="dboard" data-b="${b.id}" aria-pressed="${d.b.includes(b.id)}">${b.n}</button>`).join("")}</div>
-    <div class="dqrow"><input type="search" id="dq" class="txt" value="${esc(d.q)}" placeholder="可选：补充关键词，如 sleep and memory${aiOK() ? " 或「睡眠与记忆」" : ""}" enterkeyhint="search" autocomplete="off"><button class="btn" data-act="dgo" ${DS.busy ? "disabled" : ""}>${I.find}帮我找文章</button></div>
-    <div class="dai ${aiOK() ? "on" : ""}">${aiOK() ? `${I.spark}<span>AI（${esc(aiName)}）会生成检索词、挑选文章并写中文简介${web && d.src.web ? "，还会联网搜索其他优质刊物" : ""}</span>` : `<span>未设置 AI：会用板块关键词检索并按来源质量排序。</span><button class="linkbtn" data-act="go" data-v="prefs" data-a="s-ai">设置 AI 后更聪明</button>`}</div>
-    <details class="dset" ${DS.setOpen ? "open" : ""}><summary>来源与篇幅</summary>
-      <div class="dsrcs">${tg("gu", "The Guardian 深度报道", "全文可直接导入，优先长读（The Long Read）")}${tg("wp", "Wikipedia 特色 / 优良条目", "经社区评审的高质量条目，全文可直接导入")}${tg("web", "AI 联网搜索", web ? "Aeon、Quanta、BBC Future、Smithsonian 等；需打开原文复制导入" : "需要在设置里接入 Claude 或通义千问", !web)}</div>
+    <div class="topics dboards">${DBOARDS.map(boardBtn).join("")}</div>
+    <div class="faint" style="font-size:11.5px;margin-top:6px">标 AI 的板块只能靠 AI 联网搜索（需要 Claude 或通义千问）。</div>
+    <div class="dqrow"><input type="search" id="dq" class="txt" value="${esc(d.q)}" placeholder="可选：补充关键词，如 sleep and memory${aiOK() ? " 或「睡眠与记忆」" : ""}" enterkeyhint="search" autocomplete="off"><button class="btn" data-act="dgo" ${DS.busy ? "disabled" : ""}>${I.find}直接检索</button></div>
+    <div class="dai ${aiOK() ? "on" : ""}">${aiOK() ? `${I.spark}<span>直接检索不调用 AI；${d.auto ? "结果少于 5 篇或选了 AI 板块时，会自动用 AI 扩大搜索" : "需要时可点「AI 扩大搜索」"}${web ? "（联网：" + esc(aiPick("web").name) + "）" : ""}。</span>` : `<span>直接检索不需要 AI。添加 AI 模型后，还能联网扩大搜索雅思托福阅读、X 长文等更多来源。</span>`}</div>
+    <details class="dset" ${DS.setOpen ? "open" : ""}><summary>来源与设置</summary>
+      <div class="dsrcs">${tg("gu", "The Guardian 深度报道", "全文可直接导入，优先长读（The Long Read），自动排除体育、测验、读者来信等", false, d.src.gu)}${tg("wp", "Wikipedia 特色 / 优良条目", "经社区评审的高质量条目，全文可直接导入", false, d.src.wp)}${tg("ws", "Wikisource 经典原著", "公有领域的经典小说、散文、演讲、历史与哲学名著，按章节导入", false, d.src.ws)}
+      ${tg("opt:auto", "结果不够时自动 AI 扩大搜索", aiOK() ? "直接检索少于 5 篇，或选了「雅思托福阅读」「X 精选长文」时自动开始" : "需要先在设置里添加 AI 模型", !aiOK(), d.auto)}${tg("opt:aiq", "AI 复核质量", aiOK() ? "直接检索后再让 AI 挑出最值得读的并写中文简介（会消耗额度）" : "需要先在设置里添加 AI 模型", !aiOK(), d.aiq)}</div>
       <div class="drow"><span>最短篇幅</span>${seg("minW", [[800, "800 词"], [1200, "1200 词"], [1800, "1800 词"]])}</div>
       <div class="drow"><span>导入上限</span>${seg("cap", [[2500, "2500 词"], [4000, "4000 词"], [0, "全文"]])}</div>
       <div class="faint" style="font-size:11.5px;margin:-2px 0 8px">超过上限的长文只导入前半部分（在段落处截断），一周精读读得完。</div>
@@ -4208,16 +4450,23 @@ function act20(act, ds, t, e) {
   switch (act) {
     case "dboard": { const qi = $("#dq"); if (qi) d.q = qi.value; const i = d.b.indexOf(ds.b); if (i >= 0) d.b.splice(i, 1); else d.b.push(ds.b); dscSave(); render(); return true; }
     case "dgo": dRun(); return true;
+    case "dexp": { const qi = $("#dq"); if (qi) d.q = qi.value.trim(); DS.warn = []; dExpand(); return true; }
     case "dstop": if (DS.ctl) DS.ctl.abort(); return true;
     case "dset": { const qi = $("#dq"); if (qi) d.q = qi.value; d[ds.k] = +ds.v; dscSave(); DS.setOpen = true; render(); return true; }
     case "dgksave": { const v = ($("#dgk") || {}).value || ""; d.gk = v.trim(); dscSave(); toast(d.gk ? "已保存 The Guardian 密钥" : "已清除，改用公共测试额度"); return true; }
     case "dseenclr": d.seen = []; dscSave(); DS.setOpen = true; render(); toast("已恢复显示"); return true;
     case "dimp": dImport(ds.k); return true;
+    case "libsrc": LIB_SRC = ds.v; LIB_TOP = "全部"; render(); return true;
+    case "libtop": LIB_TOP = ds.v; render(); return true;
     case "dskip": { const L = d.last; if (!L) return true; const it = L.items.find(x => x.k === ds.k); if (it && !d.seen.includes(it.url)) d.seen.push(it.url); L.items = L.items.filter(x => x.k !== ds.k); dscSave(); dDraw(); return true; }
   }
   return false;
 }
-document.addEventListener("change", e => { const k = e.target && e.target.dataset && e.target.dataset.dsrc; if (!k) return; const d = dsc(); d.src[k] = e.target.checked ? 1 : 0; dscSave(); });
+document.addEventListener("change", e => {
+  const el = e.target; if (!el || !el.dataset) return; const d = dsc();
+  if (el.dataset.dsrc) { d.src[el.dataset.dsrc] = el.checked ? 1 : 0; dscSave(); }
+  else if (el.dataset.dopt) { d[el.dataset.dopt] = el.checked ? 1 : 0; dscSave(); DS.setOpen = true; render(); }
+});
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "dq" && !e.isComposing) { e.preventDefault(); dRun(); } });
 document.addEventListener("toggle", e => { if (e.target && e.target.classList && e.target.classList.contains("dset")) DS.setOpen = e.target.open; }, true);
 
@@ -4324,7 +4573,8 @@ document.addEventListener("click", e => {
     case "pdf": exportPdf(); break;
     case "xlsx": exportXlsx(); break;
     case "cert": closeModal(true); exportCert(); break;
-    case "skin": S.set.skin = ds.k; save(); render(); break;
+    case "skin": { S.set.skin = ds.k; save(); render(); const g = $(".mepop .skgrid"); if (g) g.outerHTML = skinGrid(); const sk = SKINS.find(x => x[0] === ds.k); if (sk) toast("已切换到「" + sk[1] + "」"); break; }
+    case "me": meOpen(); break;
     case "font": S.set.font = ds.k; save(); render(); break;
     case "motion": S.set.motion = !S.set.motion; save(); render(); break;
     case "install": doInstall(); break;
@@ -4335,8 +4585,11 @@ document.addEventListener("click", e => {
     case "fileshare": shareFile(); break;
     case "filedl": if (PENDING_FILE) downloadBlob(PENDING_FILE.name, PENDING_FILE.blob); closeModal(); break;
     case "bkout": exportBackup(); break;
-    case "aisave": { const c = readAiForm(); LS.set("aicfg", c); Cloud.sample = makeAI(); $("#aimsg").textContent = c.key ? "已保存" : "已保存（未填密钥，AI 功能关闭）"; break; }
-    case "aiclear": { const c = readAiForm(); c.key = ""; LS.set("aicfg", c); Cloud.sample = null; render(); toast("已清除密钥"); break; }
+    case "aipadd": AIE = "new"; render(); setTimeout(() => { const el = $("#ainame"); if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } }, 30); break;
+    case "aipedit": AIE = ds.id; render(); setTimeout(() => { const el = $("#ainame"); if (el) el.scrollIntoView({ block: "center" }); }, 30); break;
+    case "aipcancel": AIE = null; render(); break;
+    case "aipsave": aiProfSave(); break;
+    case "aipdel": aiProfDel(); break;
     case "aitest": aiTest(); break;
     case "readmod": S.rmod = S.rmod || {}; S.rmod[ds.id] = +ds.i; openRead(ds.id); break;
     case "homeaudio": READ_ID = S.cur.art; audioPanel(S.cur.art); break;
@@ -4375,6 +4628,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "bkfile") { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ""; return; }
   if (e.target.id === "nmin") { S.set.name = e.target.value.trim().slice(0, 20); save(); toast("已保存"); return; }
   if (e.target.id === "aiprov") { const p = AI_PRESETS[e.target.value]; $("#aibase").value = p[2]; $("#aimodel").value = p[3]; return; }
+  if (e.target.dataset && e.target.dataset.airoute) { const st = aiStore(), t = e.target.dataset.airoute; if (e.target.value) st.route[t] = e.target.value; else delete st.route[t]; LS.set("aiprofs", st); aiReload(); render(); toast("已更新用途分配"); return; }
   if (e.target.id === "prsel") { PR_ID = e.target.value; PR_SI = 0; PR_SRC = null; stopSpeak(); render(); }
   if (e.target.dataset && e.target.dataset.aud) { const f = e.target.files[0]; const id = e.target.dataset.aud; closeSheet(); if (f) { const c = audioCheck(f); if (!c.ok) { toast(c.msg); return; } if (c.warn) toast(c.warn); importAudio(id, f); } return; } if (e.target.id === "fsr") { S.set.fs = +e.target.value; save(); } });
 document.addEventListener("input", e => { if (e.target.id === "fsr") { S.set.fs = +e.target.value; $("#fsv").textContent = S.set.fs + "px"; applySettings(); } if (e.target.dataset.qi && QZ) QZ.ans[+e.target.dataset.qi] = e.target.value; });
