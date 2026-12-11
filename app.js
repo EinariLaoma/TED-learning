@@ -113,18 +113,35 @@ const isStandalone = () => { try { return matchMedia("(display-mode: standalone)
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isMobile = () => isIOS() || /Android/i.test(navigator.userAgent);
 
-function showUpdate() {
-  if ($("#updbar")) return;
-  const b = document.createElement("div"); b.id = "updbar"; b.className = "updbar";
-  b.innerHTML = `<span>有新版本可用</span><button class="btn sm" data-act="doupdate">立即更新</button><button class="iconbtn" data-act="closeupd" aria-label="稍后">${I.x}</button>`;
-  document.body.appendChild(b);
+/* v1.11.1 更新提示：发现新版本 → 显示下载进度 → 下载完点「立即更新」 */
+let UPD = { st: "", done: 0, total: 0, ver: "" };
+function showUpdate(st) {
+  if (st) UPD.st = st; else UPD.st = "ready";
+  let b = $("#updbar"); if (!b) { b = document.createElement("div"); b.id = "updbar"; b.className = "updbar"; document.body.appendChild(b); }
+  const v = UPD.ver ? " " + UPD.ver : "";
+  b.innerHTML = UPD.st === "dl" ? `<span>正在下载新版本${esc(v)}${UPD.total ? `（${UPD.done}/${UPD.total}）` : "…"}</span><button class="iconbtn" data-act="closeupd" aria-label="后台继续">${I.x}</button>`
+    : UPD.st === "fail" ? `<span>新版本下载中断，网络稳定后会自动重试</span><button class="btn sm ghost" data-act="chkupd">重试</button><button class="iconbtn" data-act="closeupd" aria-label="关闭">${I.x}</button>`
+    : `<span>新版本${esc(v)}已就绪</span><button class="btn sm" data-act="doupdate">立即更新</button><button class="iconbtn" data-act="closeupd" aria-label="稍后">${I.x}</button>`;
 }
-function doUpdate() { const r = INSTALL.reg; if (r && r.waiting) r.waiting.postMessage({ type: "SKIP_WAITING" }); else location.reload(); }
+function doUpdate() { const r = INSTALL.reg; if (r && r.waiting) { r.waiting.postMessage({ type: "SKIP_WAITING" }); setTimeout(() => location.reload(), 2500); } else location.reload(); }
+async function latestVer() {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
+  try { const r = await fetch("sw.js?t=" + Date.now(), { cache: "no-store", signal: c.signal }); if (!r.ok) throw new Error("HTTP " + r.status); const m = (await r.text()).match(/tedjd-([\d.]+)-/); return m ? m[1] : ""; }
+  finally { clearTimeout(t); }
+}
 async function checkUpdate(btn) {
   const r = INSTALL.reg; if (!r) { toast("当前环境不支持离线更新检查"); return; }
-  btn.disabled = true; btn.textContent = "检查中…";
-  try { await r.update(); } catch (e) {}
-  setTimeout(() => { btn.disabled = false; btn.textContent = "检查更新"; if (!r.waiting && !r.installing) toast("已是最新版本 " + APP_VER); }, 1500);
+  const lbl = btn && btn.innerHTML, reset = () => { if (btn) { btn.disabled = false; btn.innerHTML = lbl; } };
+  if (btn) { btn.disabled = true; btn.textContent = "检查中…"; }
+  if (r.waiting) { reset(); showUpdate("ready"); return; }
+  let latest = "";
+  try { latest = await latestVer(); }
+  catch (e) { reset(); toast("连不上更新服务器（github.io）。网络不稳定时多试几次，或换个网络再试"); return; }
+  reset();
+  if (latest && latest === APP_VER) { toast("已是最新版本 " + APP_VER); return; }
+  UPD.ver = latest; if (r.installing) { showUpdate("dl"); return; }
+  showUpdate("dl"); closeMenus && closeMenus();
+  r.update().catch(() => { showUpdate("fail"); });
 }
 
 const SHARE_IC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
@@ -3522,12 +3539,20 @@ function initPWA() {
     const hadCtrl = !!navigator.serviceWorker.controller;   // first install: no reload when the worker takes over
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
       INSTALL.reg = reg;
-      if (reg.waiting && navigator.serviceWorker.controller) showUpdate();
-      reg.addEventListener("updatefound", () => { const w = reg.installing; if (w) w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) showUpdate(); }); });
+      if (reg.waiting && navigator.serviceWorker.controller) showUpdate("ready");
+      if (reg.installing && navigator.serviceWorker.controller) showUpdate("dl");
+      reg.addEventListener("updatefound", () => { const w = reg.installing; if (w) w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) showUpdate("ready"); }); });
       document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
     }).catch(() => {});
     let reloading = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (reloading || !hadCtrl) return; reloading = true; location.reload(); });
+    navigator.serviceWorker.addEventListener("message", e => {
+      const m = e.data || {}; if (!navigator.serviceWorker.controller) return;
+      if (m.ver) UPD.ver = m.ver;
+      if (m.type === "sw-progress") { UPD.done = m.done; UPD.total = m.total; if (UPD.st !== "ready" && ($("#updbar") || UPD.st === "dl")) showUpdate("dl"); }
+      else if (m.type === "sw-failed") showUpdate("fail");
+      else if (m.type === "sw-ready") setTimeout(() => { if (INSTALL.reg && INSTALL.reg.waiting) showUpdate("ready"); }, 300);
+    });
   }
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); INSTALL.evt = e; if (VIEW === "home" || VIEW === "prefs") render(); });
   window.addEventListener("appinstalled", () => { INSTALL.evt = null; toast("已安装，可以从桌面图标打开了"); render(); });
