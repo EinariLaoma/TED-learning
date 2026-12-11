@@ -7,6 +7,13 @@
 - iPhone / iPad：用 Safari 打开 → 分享 →「添加到主屏幕」
 - Windows / Mac：用 Chrome 或 Edge 打开 → 地址栏右侧「安装」
 
+**v1.12：一键配置与 AI 深度搜索**
+
+- 设置 → AI 模型 →「一键配置」：只填 DeepSeek 和 / 或 Google Gemini 的 API 密钥，模型已按任务轻重分好（查词查句用轻量模型 deepseek-flash / gemini-3.5-flash-lite；AI 深度搜索、AI 导读用强力模型 gemini-4-argon / deepseek-v4-pro，gemini-4-argon 不可用时自动换 gemini-3.8-flash）。模型名可在「高级」里逐个修改。
+- 发现文章：搜索前自己选「直接搜索」（不用 AI）或「AI 深度搜索」（联网），可选搜索模型、限定来源类型和指定网站。
+- Gemini 用自带的 Google 搜索和 URL context（读取网页）两个工具：搜到的链接逐一打开核验，编造或打不开的链接自动去掉；网络文章可由 AI 读取全文直接导入（优先 DeepSeek 官方 Fetch 接口，其次 Gemini URL context）。
+- DeepSeek 联网改用官方的 deepseek_web_search / deepseek_read_url 工具。旧模型名 deepseek-chat / deepseek-reasoner 已于 2026-07-24 停用，会自动迁移到 deepseek-flash。
+
 **发现文章（v1.11）：** 选兴趣板块后先「直接检索」（不调用 AI）：The Guardian 深度报道、Wikipedia 特色 / 优良条目、Wikisource 经典原著，全文一键导入精读。结果不够或选了「雅思托福阅读」「X 精选长文」时，可用 AI 扩大搜索：能联网的模型（Gemini、Claude）不限来源搜索，其他模型会规划更精准的检索词和经典作品再检索。The Guardian 文章通过其 Open Platform API 获取，仅供个人学习；Wikipedia 内容采用 CC BY-SA 4.0；Wikisource 为公有领域作品。
 
 **多模型与主题（v1.11）：** 可以添加多个 AI 模型（DeepSeek、Google Gemini、Claude、Kimi 或任意 OpenAI 兼容接口），按用途分配：查词与句子解析、AI 学伴与复习、发现文章、联网搜索。点左上角头像可切换 9 种主题配色（白天、傍晚、夜晚）。精读库按来源（TED、深度报道、刊物、经典、百科、考试阅读、X 长文）和主题分类。
