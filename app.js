@@ -165,9 +165,9 @@ async function doInstall() {
 }
 
 /* ---------- AI provider (PWA) ---------- */
-const AI_PRESETS = { deepseek: ["DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat"], qwen: ["通义千问", "openai", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"], anthropic: ["Claude", "anthropic", "https://api.anthropic.com", "claude-haiku-5-5"], zhipu: ["智谱 GLM", "openai", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"], kimi: ["Kimi（月之暗面）", "openai", "https://api.moonshot.cn/v1", "kimi-k3"], custom: ["自定义（OpenAI 兼容）", "openai", "", ""] };
+const AI_PRESETS = { deepseek: ["DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat"], gemini: ["Google Gemini", "gemini", "https://generativelanguage.googleapis.com", "gemini-flash-latest"], anthropic: ["Claude", "anthropic", "https://api.anthropic.com", "claude-haiku-5-5"], kimi: ["Kimi（月之暗面）", "openai", "https://api.moonshot.cn/v1", "kimi-k3"], custom: ["自定义（OpenAI 兼容）", "openai", "", ""] };
 /* v1.11: 多模型 —— 可添加多个模型，按用途分配 */
-const AI_TASKS = [["def", "默认", "没有单独指定的 AI 功能都用它"], ["read", "查词与句子解析", "点词 AI 释义、整句深度解析、翻译；适合又快又便宜的模型"], ["coach", "AI 学伴与复习", "学伴对话、写作批改、回译、复习出题、学习教练；适合更聪明的模型"], ["disc", "发现文章", "AI 扩大搜索时生成检索词、复核文章质量"], ["web", "联网搜索", "发现文章里的 AI 联网扩大搜索；需要 Claude 或通义千问"]];
+const AI_TASKS = [["def", "默认", "没有单独指定的 AI 功能都用它"], ["read", "查词与句子解析", "点词 AI 释义、整句深度解析、翻译；适合又快又便宜的模型"], ["coach", "AI 学伴与复习", "学伴对话、写作批改、回译、复习出题、学习教练；适合更聪明的模型"], ["disc", "发现文章", "AI 扩大搜索时生成检索词、复核文章质量"], ["web", "联网搜索", "发现文章里的 AI 联网扩大搜索；需要 Gemini 或 Claude"]];
 function aiStore() {
   let st = LS.get("aiprofs");
   if (!st || !Array.isArray(st.list)) {
@@ -176,10 +176,11 @@ function aiStore() {
     LS.set("aiprofs", st);
   }
   if (!st.route) st.route = {};
+  if (st.list.some(p => p.prov && !AI_PRESETS[p.prov])) { st.list.forEach(p => { if (p.prov && !AI_PRESETS[p.prov]) p.prov = "custom"; }); LS.set("aiprofs", st); }   // v1.11.2：去掉了通义千问、智谱预设，旧配置按「自定义」继续可用
   return st;
 }
 const aiProfiles = () => aiStore().list;
-function aiWebCap(p) { if (!p || !p.key) return false; const fmt = (AI_PRESETS[p.prov] || AI_PRESETS.custom)[1]; return fmt === "anthropic" || /dashscope|aliyuncs/i.test(p.base || ""); }
+function aiWebCap(p) { if (!p || !p.key) return false; const fmt = (AI_PRESETS[p.prov] || AI_PRESETS.custom)[1]; return fmt === "anthropic" || fmt === "gemini" || /dashscope|aliyuncs/i.test(p.base || ""); }
 function aiPick(task) {
   const st = aiStore(), L = st.list.filter(p => p.key); if (!L.length) return null;
   const by = id => id && L.find(x => x.id === id);
@@ -191,7 +192,7 @@ function aiCfg(task) { return aiPick(task) || { prov: "deepseek", key: "", base:
 const AI_SMP = {};
 function makeRouter() {
   if (!aiProfiles().some(p => p.key)) return null;
-  const get = task => { const p = aiPick(task); if (!p) throw { code: "nokey", message: task === "web" ? "没有可以联网搜索的模型（需要 Claude 或通义千问）" : "还没有设置 AI 服务" }; const k = JSON.stringify(p); return AI_SMP[k] || (AI_SMP[k] = makeAI(p)); };
+  const get = task => { const p = aiPick(task); if (!p) throw { code: "nokey", message: task === "web" ? "没有可以联网搜索的模型（需要 Gemini 或 Claude）" : "还没有设置 AI 服务" }; const k = JSON.stringify(p); return AI_SMP[k] || (AI_SMP[k] = makeAI(p)); };
   const f = (msgs, o = {}) => get(o.task)(msgs, o);
   f.json = (prompt, o = {}) => get((o || {}).task).json(prompt, o);
   f.text = (prompt, o = {}) => get((o || {}).task).text(prompt, o);
@@ -200,7 +201,7 @@ function makeRouter() {
 
 function aiErr(e) {
   if (!PWA) return e && e.code === "not_granted" ? "未授权 AI 功能，可在页面权限中开启。" : "暂时无法生成，请稍后再试。";
-  return "AI 调用失败：" + ((e && e.message) || "未知错误") + "。请到「设置 → AI 解析服务」检查。";
+  return "AI 调用失败：" + ((e && e.message) || "未知错误") + "。请到「设置 → AI 模型」检查。";
 }
 
 /* ---------- backup / sync between devices ---------- */
@@ -467,7 +468,7 @@ function wordInfoHTML(key, aid, si, ti, m) {
   }).join("");
   const keyBlk = K ? `<div class="blk"><h4>用法</h4><div style="font-size:14px">${esc(K.use)}</div><div class="exs" style="margin-top:6px"><div class="ex"><div class="en">${hl(K.ex, L.w)}</div><div class="zh">${esc(K.exZh)}</div><div class="from">例句</div></div></div></div>` : "";
   const aiId = "w_" + safeId(key) + "_" + (aid || "").slice(0, 6) + (m === "t" ? "t" : "") + si;
-  const aiBlk = AIC[aiId] ? aiWordHTML(AIC[aiId], key, aid, si, m) : (Cloud.sample ? `<button class="btn sm ghost" style="margin-top:12px" data-act="aiword" data-k="${esc(key)}" data-a="${aid || ""}" data-s="${si}" data-m="${m || ""}">${I.spark}AI 例句</button><div id="aiw"></div>` : PWA ? `<button class="btn sm ghost" style="margin-top:12px" data-act="go" data-v="prefs" data-a="s-ai">${I.spark}开启 AI 例句（需在设置中填写密钥）</button>` : "");
+  const aiBlk = AIC[aiId] ? aiWordHTML(AIC[aiId], key, aid, si, m) : (Cloud.sample ? `<div class="aiqrow"><button class="btn sm ghost" data-act="aiword" data-k="${esc(key)}" data-a="${aid || ""}" data-s="${si}" data-m="${m || ""}">${I.spark}AI 例句</button>${aiModelPick("read")}</div><div id="aiw"></div>` : PWA ? `<button class="btn sm ghost" style="margin-top:12px" data-act="go" data-v="prefs" data-a="s-ai">${I.spark}开启 AI 例句（需在设置中填写密钥）</button>` : "");
   return `<div class="row" style="align-items:baseline"><span class="wd">${esc(L.w)}</span>${L.ph ? `<span class="ph">/${esc(L.ph)}/</span>` : ""}</div>
   <div class="row" style="margin-top:6px"><button class="say" data-act="say" data-text="${esc(L.w)}" data-acc="us">${I.vol}美音</button><button class="say" data-act="say" data-text="${esc(L.w)}" data-acc="uk">${I.vol}英音</button>${tok && tok[3] ? `<span class="tag">${esc(tok[3])}</span>` : ""}${(L.tags || []).slice(0, 5).map(t => `<span class="tag g">${t}</span>`).join("")}</div>
   ${formLine}
@@ -506,7 +507,7 @@ function sentHTML(aid, si, m) {
   ${nf ? `<div class="blk"><h4>非谓语形式（分词 / 动名词 / 不定式）</h4><div class="tblwrap"><table class="tbl"><tr><th>词</th><th>形式</th><th>作用</th><th>短语</th></tr>${nf}</table></div></div>` : ""}
   ${an.notes.length ? `<div class="blk"><h4>特殊用法</h4>${an.notes.map(n => `<div class="note">${esc(n)}</div>`).join("")}</div>` : ""}
   ${Cloud.sample ? `<div class="row sentai"><button class="btn sm ghost" data-act="hubask" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.chat}问 AI 这句</button><button class="btn sm ghost" data-act="bt" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.swap}回译练习</button></div>` : ""}
-  ${AIC[aiId] ? aiSentHTML(AIC[aiId]) : Cloud.sample ? `<button class="btn sm ghost" style="margin-top:12px" data-act="aisent" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.spark}AI 深度解析</button><div id="ais"></div>` : PWA ? `<button class="btn sm ghost" style="margin-top:12px" data-act="go" data-v="prefs" data-a="s-ai">${I.spark}开启 AI 深度解析（需在设置中填写密钥）</button>` : ""}
+  ${AIC[aiId] ? aiSentHTML(AIC[aiId]) : Cloud.sample ? `<div class="aiqrow"><button class="btn sm ghost" data-act="aisent" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.spark}AI 深度解析</button>${aiModelPick("read")}</div><div id="ais"></div>` : PWA ? `<button class="btn sm ghost" style="margin-top:12px" data-act="go" data-v="prefs" data-a="s-ai">${I.spark}开启 AI 深度解析（需在设置中填写密钥）</button>` : ""}
   <p class="faint" style="font-size:11.5px;margin-top:12px">${an.auto ? "句法成分由本机的浏览器端分析器自动标注，长难句可能有偏差；需要更准确的讲解可用 AI 深度解析。" : "句法成分由依存句法分析自动标注，复杂句可能有个别偏差，可结合翻译与特殊用法理解。"}</p>`;
 }
 function aiSentHTML(r) {
@@ -2548,7 +2549,7 @@ function aiHl(en, w) {
 }
 const deepId = key => "d_" + safeId(key);
 function aiOneHTML(r, key, aid, si, m) {
-  const more = `<button class="btn sm ghost aimore" data-act="aideep" data-k="${esc(key)}" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.spark}更多：AI 深入研究这个词</button>`;
+  const more = `<div class="aiqrow"><button class="btn sm ghost aimore" data-act="aideep" data-k="${esc(key)}" data-a="${aid}" data-s="${si}" data-m="${m || ""}">${I.spark}更多：AI 深入研究这个词</button>${aiModelPick("read")}</div>`;
   if (r.one) return `<div class="ai"><b>AI 例句</b><div class="ex" style="margin-top:6px"><div class="en">${aiHl(r.one.en, key)} <button class="say mini" data-act="say" data-text="${esc(r.one.en)}" aria-label="朗读">${I.vol}</button></div><div class="zh">${esc(r.one.zh)}</div></div>${more}</div>`;
   return `<div class="ai"><b>AI 补充</b>${r.ctx ? `<div>语境义：${esc(r.ctx)}</div>` : ""}${r.use ? `<div style="margin-top:4px">${esc(r.use)}</div>` : ""}${(r.coll || []).length ? `<div style="margin-top:4px">搭配：${r.coll.map(esc).join("；")}</div>` : ""}${(r.ex || []).slice(0, 1).map(e => `<div class="ex" style="margin-top:6px"><div class="en">${aiHl(e.en, key)}</div><div class="zh">${esc(e.zh)}</div></div>`).join("")}${more}</div>`;
 }
@@ -2585,7 +2586,7 @@ ${prev.length ? "不要与下面这些已有例句重复或雷同：\n" + prev.s
 function deepRec(key) { return AIC[deepId(key)] || null; }
 function deepSave(key, rec) { const id = deepId(key); AIC[id] = rec; putAI(id); }
 function aiDeepOpen(key, aid, si, m) {
-  if (!Cloud.sample) { toast("请先在「设置 → AI 解析服务」填写密钥"); return; }
+  if (!Cloud.sample) { toast("请先在「设置 → AI 模型」填写密钥"); return; }
   DEEP.key = key; DEEP.ctx = aid ? getS(aid, si, m) : null;
   const L = lx(key) || { w: key };
   modal(`<div class="aimod-h"><div><div class="aimod-w">${esc(L.w)}</div><div class="faint" id="aiph">${L.ph ? "/" + esc(L.ph) + "/" : ""}</div></div>
@@ -3059,7 +3060,7 @@ ${text}
 /* ===== 4. 回译练习 (back-translation, from the sentence drawer) ===== */
 const BT = { aid: null, si: 0, m: "", zh: "", busy: false, res: null, err: "", text: "" };
 async function btOpen(aid, si, m) {
-  if (!aiOK()) { toast(PWA ? "请先在「设置 → AI 解析服务」填写密钥" : "AI 服务暂不可用"); return; }
+  if (!aiOK()) { toast(PWA ? "请先在「设置 → AI 模型」填写密钥" : "AI 服务暂不可用"); return; }
   closeSheet(); const s = getS(aid, si, m); if (!s) return;
   Object.assign(BT, { aid, si, m: m || "", zh: s.zh && !s.zhPara ? s.zh : ((AIC["s_" + aid + "_" + (m === "t" ? "t" : "") + si] || {}).translation || (AIC["bz_" + aid + "_" + si] || "")), busy: false, res: null, err: "", text: "" });
   modal(`<div class="aimod-h"><div class="row" style="gap:10px"><span class="tmhicon">${I.swap}</span><div><b style="font-size:17px">回译练习</b><div class="faint" style="font-size:12px">看中文写英文，再和原句对比</div></div></div><button class="iconbtn" data-act="close" aria-label="关闭">${I.x}</button></div><div id="btbody" class="tmbody"></div>`, { cls: "aimod btmod" });
@@ -3311,6 +3312,13 @@ function makeAI(c0) {
     const m = msgs.map(x => ({ role: x.role, content: x.content })), maxT = budget(o);
     const temp = o.temp != null ? o.temp : 0.3;
     try {
+      if (fmt === "gemini") {
+        const contents = m.map(x => ({ role: x.role === "assistant" ? "model" : "user", parts: [{ text: typeof x.content === "string" ? x.content : JSON.stringify(x.content) }] }));
+        const gc = Object.assign({ temperature: temp, maxOutputTokens: c.think ? maxT : Math.max(maxT, 2048) }, o.json && !o.web && extra.mime !== 0 ? { responseMimeType: "application/json" } : {}, !c.think && extra.think !== 0 ? { thinkingConfig: { thinkingBudget: 0 } } : {});
+        const model = (c.model || "gemini-flash-latest").replace(/^models\//, "");
+        return await fetch(base + "/v1beta/models/" + encodeURIComponent(model) + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent"), { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-goog-api-key": c.key },
+          body: JSON.stringify(Object.assign({ contents, generationConfig: gc }, o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}, o.web ? { tools: [{ google_search: {} }] } : {})) });
+      }
       if (fmt === "anthropic") return await fetch(base + "/v1/messages", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-api-key": c.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(Object.assign({ model: c.model, max_tokens: maxT, temperature: temp, messages: m }, o.system ? { system: o.system } : {}, o.web ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 6 }] } : {}, stream ? { stream: true } : {})) });
       return await fetch(base + "/chat/completions", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "authorization": "Bearer " + c.key }, body: JSON.stringify(Object.assign({ model: c.model, temperature: temp, max_tokens: maxT, messages: (o.system ? [{ role: "system", content: o.system }] : []).concat(m) }, extra, stream ? { stream: true } : {})) });
     } catch (e) { if (e && e.name === "AbortError") throw { code: "abort", message: "已停止" }; throw { code: "network", message: "网络不通或服务商不允许浏览器直连" }; }
@@ -3318,6 +3326,17 @@ function makeAI(c0) {
   /* send; if the provider rejects our optional params (JSON mode / thinking switch), remember that and retry without them */
   const post = async (msgs, o, stream) => {
     let extra = fmt === "openai" ? aiExtra(c, !!o.json) : {}; if (o.web && fmt === "openai") extra.enable_search = true;
+    if (fmt === "gemini") {   // 可选参数被拒（模型不认 thinkingBudget=0 / JSON 模式）时去掉重试
+      const ge = { think: AI_RT.noTh[bk] ? 0 : 1, mime: AI_RT.noRF[bk] ? 0 : 1 };
+      for (let i = 0; i < 3; i++) {
+        const r = await req(msgs, o, stream, ge); if (r.ok || r.status !== 400) return r;
+        let msg = ""; try { msg = JSON.stringify(await r.clone().json()).toLowerCase(); } catch (e) {}
+        if (ge.think && /think/.test(msg)) { AI_RT.noTh[bk] = 1; ge.think = 0; continue; }
+        if (ge.mime && /mime|json/.test(msg)) { AI_RT.noRF[bk] = 1; ge.mime = 0; continue; }
+        return r;
+      }
+      return req(msgs, o, stream, { think: 0, mime: 0 });
+    }
     for (let i = 0; i < 3; i++) {
       const r = await req(msgs, o, stream, extra);
       if (r.ok || ![400, 422].includes(r.status) || !Object.keys(extra).length) return r;
@@ -3330,8 +3349,9 @@ function makeAI(c0) {
     }
     return req(msgs, o, stream, {});
   };
-  const fail = async r => { let m = ""; try { const x = await r.json(); m = (x.error && (x.error.message || x.error.type)) || x.message || ""; } catch (e) {} throw { code: "http", message: "HTTP " + r.status + (r.status === 401 ? "：密钥无效" : r.status === 402 ? "：账户余额不足" : r.status === 429 ? "：请求太频繁或额度用完" : "") + (m ? "（" + String(m).slice(0, 80) + "）" : "") }; };
+  const fail = async r => { let m = ""; try { const x = await r.json(); m = (x.error && (x.error.message || x.error.type)) || x.message || ""; if (fmt === "gemini" && /api key not valid|api_key_invalid/i.test(m)) m = "API 密钥无效"; } catch (e) {} throw { code: "http", message: "HTTP " + r.status + (r.status === 401 ? "：密钥无效" : r.status === 402 ? "：账户余额不足" : r.status === 429 ? "：请求太频繁或额度用完" : "") + (m ? "（" + String(m).slice(0, 80) + "）" : "") }; };
   const pick = j => {
+    if (fmt === "gemini") { const cd = (j.candidates || [])[0] || {}, parts = (cd.content || {}).parts || []; return { text: parts.filter(x => !x.thought).map(x => x.text || "").join(""), finish: cd.finishReason === "MAX_TOKENS" ? "length" : cd.finishReason, thought: parts.some(x => x.thought) }; }
     if (fmt === "anthropic") return { text: (j.content || []).filter(x => x.type === "text").map(x => x.text || "").join(""), finish: j.stop_reason === "max_tokens" ? "length" : j.stop_reason };
     const ch = (j.choices || [])[0] || {}, msg = ch.message || {};
     return { text: msg.content || "", finish: ch.finish_reason, thought: !!msg.reasoning_content };
@@ -3353,7 +3373,8 @@ function makeAI(c0) {
             let dl = "";
             try {
               const j = JSON.parse(d);
-              if (fmt === "anthropic") { if (j.type === "content_block_delta" && j.delta && j.delta.type !== "thinking_delta") dl = j.delta.text || ""; }
+              if (fmt === "gemini") { const cd = (j.candidates || [])[0] || {}; dl = (((cd.content || {}).parts) || []).filter(x => !x.thought).map(x => x.text || "").join(""); if (cd.finishReason === "MAX_TOKENS") finish = "length"; }
+              else if (fmt === "anthropic") { if (j.type === "content_block_delta" && j.delta && j.delta.type !== "thinking_delta") dl = j.delta.text || ""; }
               else { const ch = (j.choices || [])[0] || {}; dl = (ch.delta || {}).content || ""; if (ch.finish_reason) finish = ch.finish_reason; }
             } catch (e) {}
             if (dl) { text += dl; o.onText({ text, delta: dl }); }
@@ -3473,14 +3494,28 @@ function aiPrefs() {
 }
 function readAiForm() { const th = $("#aithink"), nm = $("#ainame"); const c = { prov: $("#aiprov").value, base: $("#aibase").value.trim(), model: $("#aimodel").value.trim(), key: $("#aikey").value.trim(), think: !!(th && th.checked) }; c.name = (nm && nm.value.trim()) || (AI_PRESETS[c.prov] || AI_PRESETS.custom)[0] + (c.model ? " · " + c.model : ""); return c; }
 function aiReload() { Object.keys(AI_SMP).forEach(k => delete AI_SMP[k]); Cloud.sample = makeRouter(); AI_RT.noWeb = 0; }
-function aiProfSave() {
+/* 现场切换模型：read = 查词与句子解析；disc = 发现文章（同时设置检索词/复核与联网搜索） */
+function aiModelPick(task) {
+  const st = aiStore(), keyed = st.list.filter(p => p.key); if (!PWA || keyed.length < 2) return "";
+  const cur = (task === "disc" ? aiPick("disc") : aiPick(task)), def = aiPick("def");
+  const opts = task === "disc" ? keyed.filter(aiWebCap).concat(keyed.filter(p => !aiWebCap(p))) : keyed;
+  return `<label class="aiq"><span>模型</span><select data-aiq="${task}">${opts.map(p => `<option value="${p.id}" ${cur && cur.id === p.id ? "selected" : ""}>${esc(p.name)}${task === "disc" ? (aiWebCap(p) ? "（可联网）" : "（不联网）") : def && def.id === p.id ? "（默认）" : ""}</option>`).join("")}</select></label>`;
+}
+function aiQuickSet(task, id) {
+  const st = aiStore(), p = st.list.find(x => x.id === id); if (!p) return;
+  if (task === "disc") { st.route.disc = id; if (aiWebCap(p)) st.route.web = id; else delete st.route.web; }
+  else st.route[task] = id;
+  LS.set("aiprofs", st); aiReload();
+  toast(task === "disc" ? `发现文章改用「${p.name}」${aiWebCap(p) ? "，联网搜索也用它" : "（它不能联网，联网搜索仍自动选可联网的模型）"}` : `查词与句子解析改用「${p.name}」`);
+}
+function aiModelSave() {
   const c = readAiForm(), st = aiStore();
   if (AIE === "new") { c.id = "p" + Date.now().toString(36); st.list.push(c); if (!st.route.def || !st.list.some(x => x.id === st.route.def)) st.route.def = c.id; }
   else { const i = st.list.findIndex(x => x.id === AIE); if (i < 0) return; c.id = AIE; st.list[i] = c; }
   LS.set("aiprofs", st); aiReload(); AIE = null; render(); setTimeout(() => { const el = $("#s-ai"); if (el) el.scrollIntoView({ block: "start" }); }, 30);
   toast(c.key ? "已保存「" + c.name + "」" : "已保存（未填密钥，这个模型暂不可用）");
 }
-function aiProfDel() {
+function aiModelDel() {
   const st = aiStore(), p = st.list.find(x => x.id === AIE); if (!p) return;
   if (!confirm("删除模型「" + p.name + "」？")) return;
   st.list = st.list.filter(x => x.id !== AIE); Object.keys(st.route).forEach(t => { if (st.route[t] === AIE) delete st.route[t]; });
@@ -3496,7 +3531,7 @@ async function aiTest() {
     if (!r || !r.en || !r.zh) throw { code: "parse", message: "返回 JSON 缺少字段" };
     const b = (c.base || "").toLowerCase(), notes = [];
     notes.push(AI_RT.noRF[b] ? "该服务商不支持 JSON 模式，已用容错解析" : "JSON 模式已启用");
-    if (/deepseek\.com|dashscope|aliyuncs|bigmodel\.cn|z\.ai/.test(b)) notes.push(c.think ? "深度思考：开启" : AI_RT.noTh[b] ? "该模型无法关闭思考" : "深度思考：已关闭");
+    if (/deepseek\.com|dashscope|aliyuncs|bigmodel\.cn|z\.ai|googleapis/.test(b)) notes.push(c.think ? "深度思考：开启" : AI_RT.noTh[b] ? "该模型无法关闭思考" : "深度思考：已关闭");
     if (aiWebCap(c)) notes.push("可用于联网搜索");
     msg.textContent = `连接成功，耗时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒（${notes.join("，")}）。例句：${r.en}　别忘了点「保存」。`;
   } catch (e) {
@@ -4261,7 +4296,7 @@ async function dRun() {
   const boards = d.b.map(id => DBMAP[id]).filter(Boolean);
   if (!boards.length) { toast("先选至少一个兴趣板块"); return; }
   const directB = boards.filter(b => !b.ai), aiB = boards.filter(b => b.ai);
-  if (aiB.length && !aiOK()) { DS.warn = []; if (!directB.length) { toast("「" + aiB.map(b => b.n).join("、") + "」需要 AI 联网搜索，请先在设置里添加 Claude 或通义千问"); return; } }
+  if (aiB.length && !aiOK()) { DS.warn = []; if (!directB.length) { toast("「" + aiB.map(b => b.n).join("、") + "」需要 AI 联网搜索，请先在设置里添加 Gemini 或 Claude"); return; } }
   if (!directB.length) { dExpand(true); return; }
   if (!d.src.gu && !d.src.wp && !d.src.ws) { toast("至少开启一个直接检索来源"); DS.setOpen = true; render(); return; }
   const sig = dPrep(boards);
@@ -4288,7 +4323,7 @@ async function dRun() {
     d.last = { at: Date.now(), items: picks, ai: 0 };
     dStep("", "ok"); DS.busy = false; dscSave();
     const needAI = boards.some(b => b.ai), few = picks.length < 5;
-    if (needAI && !aiOK()) DS.warn.push("「" + aiB.map(b => b.n).join("、") + "」只能靠 AI 联网搜索：在设置 → AI 模型里添加 Claude 或通义千问后再试。");
+    if (needAI && !aiOK()) DS.warn.push("「" + aiB.map(b => b.n).join("、") + "」只能靠 AI 联网搜索：在设置 → AI 模型里添加 Gemini 或 Claude后再试。");
     if (d.auto && aiOK() && (few || needAI)) { DS.warn.push(few ? "直接检索只找到 " + picks.length + " 篇，已自动用 AI 扩大搜索。" : "「" + boards.filter(b => b.ai).map(b => b.n).join("、") + "」需要 AI 联网搜索，已自动开始。"); render(); return dExpand(true); }
     if (!picks.length) DS.err = "直接检索没有找到够长的新文章" + (aiOK() ? "，可以点「AI 扩大搜索」" : "，换几个板块或关键词再试");
   } catch (e) {
@@ -4314,7 +4349,7 @@ async function dExpand(chained) {
       dStep("", add.length ? "ok" : "err");
     }
     if (add.length < 3) {
-      if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Claude 或通义千问），可在设置 → AI 模型里添加并分配给「联网搜索」。");
+      if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Gemini 或 Claude），可在设置 → AI 模型里添加并分配给「联网搜索」。");
       const directB = boards.filter(b => !b.ai);
       if (directB.length) {
         dStep("AI 规划更精准的检索词和经典作品（" + aiPick("disc").name + "）");
@@ -4449,8 +4484,9 @@ function vDisc() {
   <div class="panel dpanel" id="s-dint">
     <div class="dlab">兴趣板块 <em class="muted">可多选 · 已选 ${d.b.length}</em></div>
     <div class="topics dboards">${DBOARDS.map(boardBtn).join("")}</div>
-    <div class="faint" style="font-size:11.5px;margin-top:6px">标 AI 的板块只能靠 AI 联网搜索（需要 Claude 或通义千问）。</div>
+    <div class="faint" style="font-size:11.5px;margin-top:6px">标 AI 的板块只能靠 AI 联网搜索（需要 Gemini 或 Claude）。</div>
     <div class="dqrow"><input type="search" id="dq" class="txt" value="${esc(d.q)}" placeholder="可选：补充关键词，如 sleep and memory${aiOK() ? " 或「睡眠与记忆」" : ""}" enterkeyhint="search" autocomplete="off"><button class="btn" data-act="dgo" ${DS.busy ? "disabled" : ""}>${I.find}直接检索</button></div>
+    ${aiModelPick("disc") ? `<div class="dmodel">${aiModelPick("disc")}<span class="faint">AI 扩大搜索、复核质量用这个模型</span></div>` : ""}
     <div class="dai ${aiOK() ? "on" : ""}">${aiOK() ? `${I.spark}<span>直接检索不调用 AI；${d.auto ? "结果少于 5 篇或选了 AI 板块时，会自动用 AI 扩大搜索" : "需要时可点「AI 扩大搜索」"}${web ? "（联网：" + esc(aiPick("web").name) + "）" : ""}。</span>` : `<span>直接检索不需要 AI。添加 AI 模型后，还能联网扩大搜索雅思托福阅读、X 长文等更多来源。</span>`}</div>
     <details class="dset" ${DS.setOpen ? "open" : ""}><summary>来源与设置</summary>
       <div class="dsrcs">${tg("gu", "The Guardian 深度报道", "全文可直接导入，优先长读（The Long Read），自动排除体育、测验、读者来信等", false, d.src.gu)}${tg("wp", "Wikipedia 特色 / 优良条目", "经社区评审的高质量条目，全文可直接导入", false, d.src.wp)}${tg("ws", "Wikisource 经典原著", "公有领域的经典小说、散文、演讲、历史与哲学名著，按章节导入", false, d.src.ws)}
@@ -4613,8 +4649,8 @@ document.addEventListener("click", e => {
     case "aipadd": AIE = "new"; render(); setTimeout(() => { const el = $("#ainame"); if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } }, 30); break;
     case "aipedit": AIE = ds.id; render(); setTimeout(() => { const el = $("#ainame"); if (el) el.scrollIntoView({ block: "center" }); }, 30); break;
     case "aipcancel": AIE = null; render(); break;
-    case "aipsave": aiProfSave(); break;
-    case "aipdel": aiProfDel(); break;
+    case "aipsave": aiModelSave(); break;
+    case "aipdel": aiModelDel(); break;
     case "aitest": aiTest(); break;
     case "readmod": S.rmod = S.rmod || {}; S.rmod[ds.id] = +ds.i; openRead(ds.id); break;
     case "homeaudio": READ_ID = S.cur.art; audioPanel(S.cur.art); break;
@@ -4653,6 +4689,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "bkfile") { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ""; return; }
   if (e.target.id === "nmin") { S.set.name = e.target.value.trim().slice(0, 20); save(); toast("已保存"); return; }
   if (e.target.id === "aiprov") { const p = AI_PRESETS[e.target.value]; $("#aibase").value = p[2]; $("#aimodel").value = p[3]; return; }
+  if (e.target.dataset && e.target.dataset.aiq) { aiQuickSet(e.target.dataset.aiq, e.target.value); if (VIEW === "disc") render(); return; }
   if (e.target.dataset && e.target.dataset.airoute) { const st = aiStore(), t = e.target.dataset.airoute; if (e.target.value) st.route[t] = e.target.value; else delete st.route[t]; LS.set("aiprofs", st); aiReload(); render(); toast("已更新用途分配"); return; }
   if (e.target.id === "prsel") { PR_ID = e.target.value; PR_SI = 0; PR_SRC = null; stopSpeak(); render(); }
   if (e.target.dataset && e.target.dataset.aud) { const f = e.target.files[0]; const id = e.target.dataset.aud; closeSheet(); if (f) { const c = audioCheck(f); if (!c.ok) { toast(c.msg); return; } if (c.warn) toast(c.warn); importAudio(id, f); } return; } if (e.target.id === "fsr") { S.set.fs = +e.target.value; save(); } });

@@ -624,7 +624,7 @@ html.swiping,html.swiping body{-webkit-user-select:none;user-select:none}
 .alnbox .bar i{transition:width .4s}
 @media (max-width:560px){.alnbox .row{flex-wrap:wrap}.alnbox .row .btn{margin-left:auto}}
 /* v1.7 AI deep word study */
-.ai .aimore{margin-top:10px;width:100%;justify-content:center}
+.ai .aimore{justify-content:center}
 .say.mini{padding:2px 6px;min-height:0;vertical-align:middle;margin-left:4px}.say.mini svg{width:14px;height:14px}
 .modal.aimod{width:min(760px,96vw);max-height:90vh;padding:0 0 18px;overscroll-behavior:contain}
 .aimod-h{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px 10px;background:var(--pop);border-bottom:1px solid var(--line)}
@@ -946,3 +946,8 @@ html[data-mode="S"] .dqrow{flex-wrap:wrap}html[data-mode="S"] .dqrow .txt{flex-b
 html[data-mode="S"] .skgrid{grid-template-columns:repeat(3,1fr);gap:7px}
 html[data-mode="S"] .sk{padding:6px}html[data-mode="S"] .skprev{height:40px}
 html[data-mode="S"] .airow select{width:100%}
+/* v1.11.2 现场切换模型 */
+.aiqrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.aiq{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.aiq select{padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12.5px;max-width:200px}
+.dmodel{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:12px}
