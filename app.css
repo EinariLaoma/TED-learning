@@ -986,3 +986,31 @@ html[data-mode="S"] .airow select{width:100%}
 /* v1.12.1 AI 深度搜索实时进度 */
 .dsteps .dprog{display:block;font-style:normal;font-size:12px;color:var(--muted);margin-top:2px}
 .dvf.dvf0{color:var(--muted);border:1px solid var(--line);background:transparent}
+/* v1.13 每个 AI 功能旁的模型下拉框 */
+.aimdl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 10px;font-size:12px}
+.aimdl .faint{font-size:11.5px}
+.hubmdl{padding:6px 14px 0;margin:0}
+.hubmdl[hidden]{display:none}
+.flexrow{gap:10px;align-items:center;flex-wrap:wrap}
+.aiqrow .aiq select,.aimdl .aiq select{max-width:min(240px,62vw)}
+/* v1.13 AI 深度搜索：篇数、额度、评分标准、质量分 */
+.daipanel .aiq+.aiq{margin-top:6px}
+.daipanel .drow{margin:10px 0 0}
+.dest{font-size:11.5px;margin-top:6px;line-height:1.5}
+.drub{margin-top:8px;font-size:12.5px}
+.drub summary{cursor:pointer;color:var(--accent);font-weight:600}
+.drub p{margin:6px 0;line-height:1.55}
+.dvf.dq{background:var(--soft);color:var(--accent)}
+.dvf.dq1{background:transparent;color:var(--gold);border:1px solid currentColor}
+.dqd{margin-top:6px;font-size:12px}
+.dqd summary{cursor:pointer;color:var(--muted)}
+.dqgrid{display:grid;grid-template-columns:auto auto auto;gap:2px 12px;margin:6px 0 4px;justify-content:start}
+.dqgrid em{font-style:normal;color:var(--faint)}
+.duse{font-size:11.5px;margin:0 0 8px}
+.dold{margin-top:14px}
+.dold>summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
+/* v1.13 iOS：输入控件字号小于 16px 时，点进去 Safari 会自动放大整页（截图里 AI 学伴的问答框是 14px）。
+   iOS 上所有可输入控件统一不小于 16px；不改 viewport，双指缩放照常可用 */
+@supports (-webkit-touch-callout:none){
+  input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=button]):not([type=submit]):not([type=color]),textarea,select,[contenteditable]:not([contenteditable=false]){font-size:16px!important}
+}
