@@ -3334,6 +3334,7 @@ function makeAI(c0) {
         const g3 = gemG3(mdl), tooled = o.web || o.url;
         let th = {};
         if (extra.think !== 0) th = g3 ? (c.think ? {} : { thinkingConfig: { thinkingLevel: tooled ? "low" : gemLow(mdl) } }) : (c.think ? {} : { thinkingConfig: { thinkingBudget: 0 } });
+        if (extra.think !== 0 && o.col && (g3 || c.think)) th = { thinkingConfig: Object.assign({}, th.thinkingConfig || {}, { includeThoughts: true }) };   // 长任务：边想边回传思考摘要，连接里一直有数据，手机系统不会判定超时
         const gc = Object.assign({ maxOutputTokens: (c.think || tooled) ? 32768 : Math.max(maxT, g3 ? 8192 : 2048) }, g3 ? {} : { temperature: temp }, o.json && !tooled && extra.mime !== 0 ? { responseMimeType: "application/json" } : {}, th);
         const tools = o.web ? [{ google_search: {} }, { url_context: {} }] : o.url ? [{ url_context: {} }] : null;
         return await fetch(base + "/v1beta/models/" + encodeURIComponent(mdl.replace(/^models\//, "")) + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent"), { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-goog-api-key": c.key },
@@ -3348,7 +3349,7 @@ function makeAI(c0) {
         delete body.response_format; delete body.enable_search; delete body.temperature;
       }
       return await fetch(base + "/chat/completions", { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "authorization": "Bearer " + c.key }, body: JSON.stringify(body) });
-    } catch (e) { if (e && e.name === "AbortError") throw { code: "abort", message: "已停止" }; throw { code: "network", message: "网络不通或服务商不允许浏览器直连" }; }
+    } catch (e) { if (e && e.name === "AbortError") throw { code: "abort", message: "已停止" }; throw { code: "network", message: "网络不通或服务商不允许浏览器直连", raw: String((e && e.message) || "") }; }
   };
   /* send; if the provider rejects our optional params (JSON mode / thinking switch), remember that and retry without them */
   const post = async (msgs, o, stream) => {
@@ -3408,8 +3409,93 @@ function makeAI(c0) {
     (msg.annotations || []).forEach(a => { const u = a.url_citation || a; if (u && u.url) src.push({ uri: u.url, title: u.title || "" }); });
     return { text: msg.content || "", finish: ch.finish_reason, thought: !!msg.reasoning_content, meta: { src, urls, queries: [] }, blocked: ch.finish_reason === "content_filter" ? "DeepSeek 内容安全策略拦截了输出" : "" };
   };
+  /* v1.12.1 长任务（联网搜索 / 读网页 / 深度思考）一律走流式：
+     不流式时服务商要等全部搜完、想完才回第一个字节，往往超过 1 分钟；iPhone 的网络层（CFNetwork）默认 60 秒收不到数据就断开，
+     于是表现为“连接超时 / 网络不通”。流式时思考摘要、搜索进度和保活行会持续到达，连接不会被判定空闲。 */
+  const isLong = o => !o.onText && fmt !== "anthropic" && !!(o.web || o.url || o.deep || c.think || o.long);
+  const collect = async (r, o) => {
+    const ct = r.headers.get("content-type") || "";
+    if (!r.body || !r.body.getReader || /application\/json/.test(ct)) return pick(await r.json());
+    const rd = r.body.getReader(), dec = new TextDecoder(), P = { search: 0, read: 0, think: 0, text: 0 };
+    const kill = () => { try { rd.cancel(); } catch (e) {} };   // 停止 / 超时：同时取消读取，不依赖浏览器联动
+    if (o.signal) { if (o.signal.aborted) kill(); else o.signal.addEventListener("abort", kill, { once: true }); }
+    const prog = () => { if (o.onProg) try { o.onProg(Object.assign({}, P)); } catch (e) {} };
+    let buf = "", text = "", fr = "", thought = false, pf = null, err = null;
+    const gch = [], gq = [], gum = [], seenU = new Set(), seenM = new Set();
+    let dsStc = null, dsAnn = null;
+    const onData = d => {
+      let j; try { j = JSON.parse(d); } catch (e) { return; }
+      if (j.error && !(j.candidates || j.choices || []).length) { err = j.error; return; }
+      if (fmt === "gemini") {
+        if (j.promptFeedback && j.promptFeedback.blockReason) pf = j.promptFeedback;
+        const cd = (j.candidates || [])[0] || {};
+        (((cd.content || {}).parts) || []).forEach(x => { if (x.thought) { thought = true; P.think++; } else if (x.text) { text += x.text; P.text += x.text.length; } });
+        if (cd.finishReason) fr = cd.finishReason;
+        const gm = cd.groundingMetadata; if (gm) {
+          (gm.groundingChunks || []).forEach(x => { const w = x.web || {}; if (w.uri && !seenU.has(w.uri)) { seenU.add(w.uri); gch.push(x); } });
+          (gm.webSearchQueries || []).forEach(q => { if (!gq.includes(q)) gq.push(q); }); P.search = gq.length;
+        }
+        const um = ((cd.urlContextMetadata || cd.url_context_metadata || {}).urlMetadata) || [];
+        um.forEach(u => { const k = (u.retrievedUrl || u.retrieved_url || "") + "|" + (u.urlRetrievalStatus || u.url_retrieval_status || ""); if (!seenM.has(k)) { seenM.add(k); gum.push(u); } }); P.read = gum.length;
+      } else {
+        const ch = (j.choices || [])[0] || {}, dl = ch.delta || {};
+        if (dl.reasoning_content) { thought = true; P.think++; }
+        if (dl.content) { text += dl.content; P.text += dl.content.length; }
+        if (dl.server_tool_calls) dsStc = dl.server_tool_calls;
+        if (dl.annotations) dsAnn = dl.annotations;
+        const ev = ch.server_tool_event; if (ev && /call_started/.test(JSON.stringify(ev))) { const a = JSON.stringify(ev.call || ev); if (/read_url|open|"url"/.test(a) && !/"query"/.test(a)) P.read++; else P.search++; }
+        if (ch.finish_reason) fr = ch.finish_reason;
+      }
+    };
+    let n = 0;
+    for (;;) {
+      const { value, done } = await rd.read(); if (done) break;
+      if (o.tick) o.tick();
+      buf += dec.decode(value, { stream: true }); let i;
+      while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line.startsWith("data:")) continue; const d = line.slice(5).trim(); if (d && d !== "[DONE]") onData(d); }
+      if (++n % 3 === 0) prog();
+    }
+    if (o.signal && o.signal.aborted) throw { code: "network", message: "aborted", name: "AbortError" };
+    if (buf.trim().startsWith("data:")) onData(buf.trim().slice(5).trim());
+    prog();
+    if (err) throw { code: "http", message: "服务商中途报错：" + String(err.message || err.type || JSON.stringify(err)).slice(0, 400) };
+    if (fmt === "gemini") return pick({ candidates: [{ content: { parts: (thought ? [{ thought: true, text: "" }] : []).concat([{ text }]) }, finishReason: fr, groundingMetadata: { groundingChunks: gch, webSearchQueries: gq }, urlContextMetadata: { urlMetadata: gum } }], promptFeedback: pf || undefined });
+    return pick({ choices: [{ message: { content: text, reasoning_content: thought ? "1" : "", server_tool_calls: dsStc || [], annotations: dsAnn || [] }, finish_reason: fr }] });
+  };
+  const runLong = async (msgs, o) => {
+    const ctl = new AbortController(), t0 = Date.now(), IDLE = AI_RT.idleMs || 90000, CAP = 360000;
+    let why = "", hid = typeof document !== "undefined" && document.hidden;
+    const stop = w => { if (!why) why = w; ctl.abort(); };
+    const onUser = () => stop("user"); if (o.signal) { if (o.signal.aborted) stop("user"); else o.signal.addEventListener("abort", onUser); }
+    const onVis = () => { if (document.hidden) hid = true; }; if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+    let idleT = 0; const tick = () => { clearTimeout(idleT); idleT = setTimeout(() => stop("idle"), IDLE); }; tick();
+    const capT = setTimeout(() => stop("cap"), CAP);
+    const o2 = Object.assign({}, o, { signal: ctl.signal, col: 1, tick });
+    const secs = () => Math.round((Date.now() - t0) / 1000);
+    try {
+      const r = await post(msgs, o2, true); tick(); if (!r.ok) await fail(r);
+      return await collect(r, o2);
+    } catch (e) {
+      if (why === "user") throw { code: "abort", message: "已停止" };
+      if (why === "idle") throw { code: "timeout", message: "服务商 " + IDLE / 1000 + " 秒没有任何回应，已停止等待（模型：" + mdl + "）。可以稍后重试，或换一个模型" };
+      if (why === "cap") throw { code: "timeout", message: "已等了 " + CAP / 60000 + " 分钟还没完成，已停止。可以减少限定条件或换更快的模型再试" };
+      if (e && (e.code === "network" || e.name === "TypeError" || e.name === "AbortError")) {
+        const raw = e.raw || e.message || "", s = secs();
+        throw { code: "network", message: hid ? "App 切到后台后，手机系统中断了网络连接（已等 " + s + " 秒）。搜索期间请让 App 保持在前台" : s >= 45 ? "等了 " + s + " 秒后连接被中断" + (raw ? "（系统提示：" + raw + "）" : "") + "，多半是网络不稳定，请重试" : "网络不通或服务商不允许浏览器直连" + (raw ? "（系统提示：" + raw + "）" : "") };
+      }
+      throw e;
+    } finally {
+      clearTimeout(idleT); clearTimeout(capT); if (o.signal) o.signal.removeEventListener("abort", onUser);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+    }
+  };
   const run = async (input, o = {}) => {
     const msgs = typeof input === "string" ? [{ role: "user", content: input }] : input;
+    if (isLong(o)) {
+      const p = await runLong(msgs, o); AI_RT.meta = p.meta || null; AI_RT.model = mdl;
+      if (!String(p.text || "").trim() && p.blocked) throw { code: "block", message: p.blocked };
+      return p;
+    }
     if (o.onText) {
       const r = await post(msgs, o, true); if (!r.ok) await fail(r);
       const ct = r.headers.get("content-type") || "";
@@ -3437,7 +3523,8 @@ function makeAI(c0) {
     }
     let cur = msgs, j;
     for (let k = 0; k < 3; k++) {
-      const r = await post(cur, o, false); if (!r.ok) await fail(r);
+      let r; try { r = await post(cur, o, false); } catch (e) { if (e && e.code === "network" && e.raw) e.message += "（系统提示：" + e.raw + "）"; throw e; }
+      if (!r.ok) await fail(r);
       try { j = await r.json(); } catch (e) { throw { code: "http", message: "服务商返回的不是标准格式，请检查接口地址" }; }
       if (!(fmt === "anthropic" && o.web && j.stop_reason === "pause_turn")) break;
       cur = cur.concat([{ role: "assistant", content: j.content }]);
@@ -4337,7 +4424,7 @@ ${readLine}
 只收录你在搜索结果里真实看到并打开过的链接，url 填文章本身的原始网址（不要搜索引擎的跳转链接），不要编造。
 输出 JSON：{"items":[{"title":"英文原标题","url":"链接","source":"刊物 / 网站 / 作者","type":"essay/magazine/science/history/classic/exam/x/news 之一","words":估计词数(整数),"date":"YYYY-MM-DD 或空","b":"所属板块 id","zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`;
   AI_RT.meta = null;
-  const r = await Cloud.sample.json(prompt, { task: "web", prof: wp && wp.id, web: true, deep: true, maxTokens: 3000, temp: 0.3, signal: sig });
+  const r = await Cloud.sample.json(prompt, { task: "web", prof: wp && wp.id, web: true, deep: true, maxTokens: 3000, temp: 0.3, signal: sig, onProg: dProg });
   const known = dKnown(), meta = AI_RT.meta || {}, src = meta.src || [], urls = meta.urls || [];
   const okRead = new Set(urls.filter(u => u.ok).map(u => u.url)), badRead = new Set(urls.filter(u => !u.ok && u.url).map(u => u.url));
   const hosts = new Set(src.map(x => /^[\w.-]+\.[a-z]{2,}$/i.test(x.title || "") ? x.title.toLowerCase().replace(/^www\./, "") : dHost(x.uri)).filter(h => h && !/vertexaisearch|googleusercontent/.test(h)));
@@ -4376,6 +4463,12 @@ async function dToEnglish(q, sig) {
 }
 
 /* --- pipeline --- */
+let dProgT = 0;
+function dProg(P) {   // 实时进度：已搜索几次、打开几个网页、在思考还是在写结果
+  const s = DS.steps[DS.steps.length - 1]; if (!s || s.st !== "run") return;
+  s.p = [P.search ? "已搜索 " + P.search + " 次" : "", P.read ? "已打开 " + P.read + " 个网页" : "", P.text ? "正在写结果" : P.think ? "正在思考" : "已连上，等待模型"].filter(Boolean).join(" · ");
+  const now = Date.now(); if (now - dProgT > 400) { dProgT = now; dDraw(); }
+}
 function dStep(t, st) { const s = DS.steps; if (st && s.length) s[s.length - 1].st = st; if (t) s.push({ t, st: "run" }); dDraw(); }
 function dScore(x, d) {
   let s = x.src === "wp" ? (x.fa ? 3 : 2.2) : x.src === "gu" ? (x.lr ? 3.4 : 2) : x.src === "ws" ? 2.8 : 2.5;
@@ -4483,7 +4576,7 @@ async function dExpand(chained) {
   try {
     if (dWebOK()) {
       const wp = dWebProf(), doms = dDomains();
-      dStep("AI 深度搜索（" + wp.name + " · " + aiWebHow(wp) + "）：" + (d.ss.length || doms.length ? "限定来源 " + d.ss.map(k => (DSSMAP[k] || [, k])[1]).concat(doms).join("、") : "不限来源") + (aiIsDS(wp) ? "；DeepSeek 深度思考搜索较慢，约 1–3 分钟" : ""));
+      dStep("AI 深度搜索（" + wp.name + " · " + aiWebHow(wp) + "）：" + (d.ss.length || doms.length ? "限定来源 " + d.ss.map(k => (DSSMAP[k] || [, k])[1]).concat(doms).join("、") : "不限来源") + (aiIsDS(wp) ? "；DeepSeek 深度思考搜索较慢，约 1–3 分钟" : "；约 1–2 分钟") + "，请让 App 保持在前台");
       DS.vinfo = null;
       try { add = await dWeb(boards, d.q, sig, boards.some(b => b.ai) ? 8 : 6); }
       catch (e) { if (e && e.code === "abort") throw e; const m = (e && e.message) || ""; DS.webErr = m || "未知错误"; DS.warn.push("AI 深度搜索出错（" + wp.name + (AI_RT.model ? " · " + AI_RT.model : "") + "）：" + (m || "未知错误")); }
@@ -4496,7 +4589,7 @@ async function dExpand(chained) {
       if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Gemini 或 DeepSeek），可在设置 → AI 模型 → 一键配置里填密钥。");
       if (dWebOK()) DS.warn.push("联网结果不足 3 篇，另外用 AI 规划检索词，在 The Guardian、Wikipedia、Wikisource 里补充。");
       const directB = boards.filter(b => !b.ai);
-      if (directB.length) {
+      if (directB.length) try {   // 补充检索出错时保留已经联网找到的文章
         dStep("AI 规划更精准的检索词和经典作品（" + aiPick("disc").name + "）");
         const plan = await dAIPlan(directB, d.q, sig);
         dStep("按 AI 的线索检索：" + plan.qs.map(x => x.q).concat(plan.works.map(w => "《" + w.t + "》")).join(" · "), "ok");
@@ -4505,7 +4598,7 @@ async function dExpand(chained) {
         let picks = []; if (pool.length) { try { picks = await dCurate(pool, boards, sig); } catch (e) { if (e && e.code === "abort") throw e; } }
         add = add.concat(picks.length ? picks : dDiverse(c, 6));
         dStep("", "ok");
-      }
+      } catch (e) { if (e && e.code === "abort") throw e; if (!add.length) throw e; dStep("", "err"); DS.warn.push("补充检索失败（" + ((e && e.message) || "未知错误") + "），先显示联网找到的 " + add.length + " 篇。"); }
     }
     const keys = new Set(prev.map(x => x.k)), fresh = add.filter(x => !keys.has(x.k) && !known.has(x.url));
     d.last = { at: Date.now(), items: fresh.concat(prev).slice(0, 24), ai: 1 };
@@ -4647,7 +4740,7 @@ function dExpandBtn() {
 function dResHTML() {
   const d = dsc();
   const prog = DS.busy || DS.steps.length && DS.err ? `<div class="panel dprog"><div class="sechead" style="margin:0 0 6px"><h3>${DS.busy ? (DS.ai ? "AI 正在深度搜索…" : "正在直接搜索…") : "没有完成"}</h3>${DS.busy ? '<button class="btn sm ghost" data-act="dstop">停止</button>' : ""}</div>
-    <ol class="dsteps">${DS.steps.map(s => `<li class="${s.st}"><i>${s.st === "ok" ? "✓" : s.st === "err" ? "!" : ""}</i><span>${esc(s.t)}</span></li>`).join("")}</ol>
+    <ol class="dsteps">${DS.steps.map(s => `<li class="${s.st}"><i>${s.st === "ok" ? "✓" : s.st === "err" ? "!" : ""}</i><span>${esc(s.t)}${s.p && s.st === "run" ? `<em class="dprog">${esc(s.p)}</em>` : ""}</span></li>`).join("")}</ol>
     ${DS.err ? `<div class="note dbad">${esc(DS.err)}</div>` : ""}${DS.warn.map(w => `<div class="note">${esc(w)}</div>`).join("")}</div>` : "";
   const L = d.last, kn = dKnown(), items = ((L && L.items) || []).filter(x => !kn.has(x.url));
   if (DS.busy) return prog + (items.length ? `<div class="dgrid" style="opacity:.55">${items.map(dCard).join("")}</div>` : "");
