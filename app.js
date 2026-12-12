@@ -3336,7 +3336,7 @@ function makeAI(c0) {
         if (extra.think !== 0) th = g3 ? (c.think ? {} : { thinkingConfig: { thinkingLevel: tooled ? "low" : gemLow(mdl) } }) : (c.think ? {} : { thinkingConfig: { thinkingBudget: 0 } });
         if (extra.think !== 0 && o.col && (g3 || c.think)) th = { thinkingConfig: Object.assign({}, th.thinkingConfig || {}, { includeThoughts: true }) };   // 长任务：边想边回传思考摘要，连接里一直有数据，手机系统不会判定超时
         const gc = Object.assign({ maxOutputTokens: (c.think || tooled) ? 32768 : Math.max(maxT, g3 ? 8192 : 2048) }, g3 ? {} : { temperature: temp }, o.json && !tooled && extra.mime !== 0 ? { responseMimeType: "application/json" } : {}, th);
-        const tools = o.web ? [{ google_search: {} }, { url_context: {} }] : o.url ? [{ url_context: {} }] : null;
+        const tools = o.web ? (o.webOnly ? [{ google_search: {} }] : [{ google_search: {} }, { url_context: {} }]) : o.url ? [{ url_context: {} }] : null;
         return await fetch(base + "/v1beta/models/" + encodeURIComponent(mdl.replace(/^models\//, "")) + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent"), { method: "POST", signal: o.signal, headers: { "content-type": "application/json", "x-goog-api-key": c.key },
           body: JSON.stringify(Object.assign({ contents, generationConfig: gc }, o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}, tools ? { tools } : {})) });
       }
@@ -4361,6 +4361,23 @@ function dWebProf() { const d = dsc(), p = d.wm && aiStore().list.find(x => x.id
 function dWebOK() { return PWA && !AI_RT.noWeb && !!dWebProf(); }
 const dHost = u => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch (e) { return ""; } };
 const dDomains = () => String(dsc().sd || "").split(/[\s,，;；、]+/).map(x => x.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "")).filter(x => /\./.test(x)).slice(0, 8);
+const dNorm = u => { try { const x = new URL(String(u || "").trim()); return (x.hostname.toLowerCase().replace(/^(www|m|amp)\./, "") + decodeURIComponent(x.pathname).replace(/\/(amp|index\.html?)$/i, "").replace(/\/+$/, "")).toLowerCase(); } catch (e) { return String(u || "").trim().toLowerCase(); } };
+function dVerifyProf() {   // 核验用便宜的轻量模型：优先 Gemini（URL context），其次 DeepSeek（官方读网页工具）
+  const L = aiStore().list.filter(p => p.key), gm = p => (AI_PRESETS[p.prov] || AI_PRESETS.custom)[1] === "gemini";
+  return L.find(p => gm(p) && /lite/.test(p.model || "")) || L.find(p => gm(p) && /flash/.test(p.model || "")) || L.find(gm) || L.find(aiIsDS) || null;
+}
+async function dVerify(list, vp, sig) {
+  const out = new Map(), isG = (AI_PRESETS[vp.prov] || AI_PRESETS.custom)[1] === "gemini";
+  for (let s0 = 0; s0 < list.length; s0 += 10) {   // DeepSeek 一次最多读 10 个网址
+    const part = list.slice(s0, s0 + 10);
+    const r = await Cloud.sample.json(`逐个打开下面的网址（${isG ? "用 URL context 工具" : "用读网页工具"}），判断每个网址能不能免费读到一篇完整的英文文章正文。付费墙、要登录、目录页、搜索结果页、只有摘要、打不开（404 等）都算不行。
+${part.map((x, i) => (i + 1) + ". " + x.url).join("\n")}
+输出 JSON：{"r":[{"i":序号,"ok":true 或 false,"words":估计正文词数(整数),"why":"不行的原因，ok 为 true 时留空"}]}`, { prof: vp.id, url: true, maxTokens: 1200, signal: sig });
+    const meta = AI_RT.meta || {}, bad = new Set((meta.urls || []).filter(u => !u.ok && u.url).map(u => dNorm(u.url)));
+    ((r && r.r) || []).forEach(v => { const x = part[(+v.i || 0) - 1]; if (!x) return; out.set(x, { ok: v.ok === true && !bad.has(dNorm(x.url)), words: Math.round(+v.words || 0), why: String(v.why || "").slice(0, 40) }); });
+  }
+  return out;
+}
 function dKnown() { const s = new Set(dsc().seen); Object.values(ITEMS).forEach(m => { if (m.src) s.add(m.src); }); return s; }
 
 async function dGet(url, ms, sig) {
@@ -4414,28 +4431,40 @@ async function dWeb(boards, extra, sig, n) {
   const wantExam = boards.some(b => b.id === "exam") || d.ss.includes("exam"), wantX = boards.some(b => b.id === "xpost") || d.ss.includes("x");
   const wp = dWebProf(), isG = wp && (AI_PRESETS[wp.prov] || AI_PRESETS.custom)[1] === "gemini", doms = dDomains();
   const srcLine = (d.ss.length ? "\n只从这些类型的来源里选：" + d.ss.map(k => (DSSMAP[k] || [, k])[1]).join("、") + "。" : "") + (doms.length ? "\n只收录这些网站上的文章（搜索时可加 site: 限定）：" + doms.join("、") + "。不在这些网站上的一律不要。" : "");
-  const readLine = isG ? "搜到候选后，用 URL context 工具逐个打开候选链接，确认是能免费读到的完整正文并数一下大概词数；打不开、有付费墙或只是摘要页的不要收录。" : "搜到候选后，打开候选链接确认是能免费读到的完整正文并估算词数；打不开、有付费墙或只是摘要页的不要收录。";
+  const readLine = isG ? "不用自己逐个打开链接核验（App 会另外用读网页工具打开确认），但只选你在搜索结果里看到、能免费读到完整正文的文章；有付费墙或只是摘要页的不要收录。" : "搜到候选后，打开候选链接确认是能免费读到的完整正文并估算词数；打不开、有付费墙或只是摘要页的不要收录。";
   const prompt = `请用网络搜索，为英语学习者找 ${n || 6} 篇真正值得精读的高质量英文文章。
 兴趣板块：${names}${extra ? "\n额外关注：" + extra : ""}
 来源不限，只求质量：顶级刊物的深度报道与长篇随笔、科普长文、学者或业内专家在 X（Twitter）上发的高质量长帖或长推文串、雅思 / 托福 / GRE 等考试的真题或高质量阅读文章、经典小说和名著的章节、经典散文与演讲、历史评论、公开课讲稿等都可以。${wantExam ? "\n本次一定要包含雅思或托福阅读文章（来自正规备考或官方资源，阅读文章正文至少 700 词）。" : ""}${wantX ? "\n本次一定要包含 X 上专家或知名作者的高质量长文 / 长推文串（附原帖链接）。" : ""}
 质量要求：观点有深度或信息密度高、语言规范地道、作者或刊物可信；不要内容农场、营销软文、新闻快讯、榜单、AI 拼凑的文章、标题党。正文至少 ${d.minW} 词（考试阅读至少 700 词，X 长文至少 400 词）；尽量免费可读、无硬付费墙；话题和来源尽量分散。${done ? "\n避免与这些已读篇目重复：" + done : ""}
 ${srcLine}
 ${readLine}
-只收录你在搜索结果里真实看到并打开过的链接，url 填文章本身的原始网址（不要搜索引擎的跳转链接），不要编造。
+只收录你在搜索结果里真实看到并打开过的链接，url 原样填你打开成功的那个文章网址（不要搜索引擎的跳转链接，不要自己改写或补全），不要编造。
 输出 JSON：{"items":[{"title":"英文原标题","url":"链接","source":"刊物 / 网站 / 作者","type":"essay/magazine/science/history/classic/exam/x/news 之一","words":估计词数(整数),"date":"YYYY-MM-DD 或空","b":"所属板块 id","zh":"中文标题","sum":"一句中文简介（不超过40字）","why":"推荐理由（不超过18字）","lv":"难度 B1/B2/C1/C2 之一"}]}`;
   AI_RT.meta = null;
-  const r = await Cloud.sample.json(prompt, { task: "web", prof: wp && wp.id, web: true, deep: true, maxTokens: 3000, temp: 0.3, signal: sig, onProg: dProg });
-  const known = dKnown(), meta = AI_RT.meta || {}, src = meta.src || [], urls = meta.urls || [];
-  const okRead = new Set(urls.filter(u => u.ok).map(u => u.url)), badRead = new Set(urls.filter(u => !u.ok && u.url).map(u => u.url));
+  const r = await Cloud.sample.json(prompt, { task: "web", prof: wp && wp.id, web: true, webOnly: isG, deep: true, maxTokens: 3000, temp: 0.3, signal: sig, onProg: dProg });
+  const known = dKnown(), meta = AI_RT.meta || {}, src = meta.src || [], urls = meta.urls || [], model = AI_RT.model || "";
+  /* v1.12.2：网址按“域名 + 路径”比较（忽略 http/https、www、结尾斜杠、?参数、#锚点），
+     原来要求逐字相同，模型写的网址和实际打开的网址差一个斜杠就被当成“不在搜索结果里”。 */
+  const okRead = new Set(urls.filter(u => u.ok).map(u => dNorm(u.url))), badRead = new Set(urls.filter(u => !u.ok && u.url).map(u => dNorm(u.url)));
   const hosts = new Set(src.map(x => /^[\w.-]+\.[a-z]{2,}$/i.test(x.title || "") ? x.title.toLowerCase().replace(/^www\./, "") : dHost(x.uri)).filter(h => h && !/vertexaisearch|googleusercontent/.test(h)));
   const hostOK = h => !!h && [...hosts].some(x => h === x || h.endsWith("." + x) || x.endsWith("." + h));
-  let raw = ((r && r.items) || []).filter(x => x && /^https?:\/\//.test(x.url || "") && x.title && !known.has(x.url));
-  raw.forEach(x => { x.url = String(x.url).trim(); const h = dHost(x.url); x._vf = okRead.has(x.url) ? 2 : hostOK(h) || src.some(s => s.uri === x.url) ? 1 : 0; });
-  const n0 = raw.length; raw = raw.filter(x => !badRead.has(x.url));
-  const nBad = n0 - raw.length;
-  let nUnv = 0; if (hosts.size || okRead.size) { const k = raw.filter(x => x._vf > 0); nUnv = raw.length - k.length; raw = k; }
-  let nDom = 0; if (doms.length) { const k = raw.filter(x => { const h = dHost(x.url); return doms.some(dm => h === dm || h.endsWith("." + dm)); }); nDom = raw.length - k.length; raw = k; }
-  DS.vinfo = { src: src.length, q: (meta.queries || []).length, read: okRead.size, bad: nBad, unv: nUnv, dom: nDom, none: !src.length && !urls.length, model: AI_RT.model || "" };
+  let raw = ((r && r.items) || []).filter(x => x && /^https?:\/\//.test(x.url || "") && x.title && !known.has(x.url) && !/vertexaisearch|googleusercontent/.test(dHost(x.url)));   // 搜索跳转链接会过期，不收
+  raw.forEach(x => { x.url = String(x.url).trim(); const h = dHost(x.url), k = dNorm(x.url); x._vf = okRead.has(k) ? 2 : badRead.has(k) ? -1 : hostOK(h) || src.some(s => dNorm(s.uri) === k) ? 1 : 0; });
+  const nGot = raw.length; let nDom = 0;
+  if (doms.length) { const k = raw.filter(x => { const h = dHost(x.url); return doms.some(dm => h === dm || h.endsWith("." + dm)); }); nDom = raw.length - k.length; raw = k; }
+  /* 没被读网页记录直接证实的链接，不再一律删掉：另用便宜的轻量模型 + 读网页工具逐个打开确认，打得开、是完整正文的留下。
+     Gemini 3 在“思考中搜索”或输出 JSON 时常常不返回 groundingChunks（搜索来源），不能再靠它判断真假。 */
+  const pend = raw.filter(x => x._vf === 0 || x._vf === 1), vi = { bad: raw.filter(x => x._vf === -1).length, got: nGot, src: src.length, q: (meta.queries || []).length, read: okRead.size, dom: nDom, chk: 0, drop: 0, keep: 0, vErr: "", model };
+  if (pend.length) {
+    const vp = dVerifyProf();
+    if (vp) {
+      dStep("", "ok"); dStep("逐个打开 " + pend.length + " 条还没核验的链接，确认能读到全文（" + vp.name + "）");
+      try { const res = await dVerify(pend, vp, sig); vi.chk = pend.length; pend.forEach(x => { const v = res.get(x); if (v && v.ok) { x._vf = 2; if (v.words && !(+x.words > 0)) x.words = v.words; vi.keep++; } else { x._vf = -2; x._why = v && v.why || ""; vi.drop++; } }); dStep("", "ok"); }
+      catch (e) { if (e && e.code === "abort") throw e; vi.vErr = (e && e.message) || "未知错误"; dStep("", "err"); }
+    } else vi.vErr = "没有可用来打开网页核验的模型";
+  }
+  raw = raw.filter(x => x._vf >= 0);   // -1：读网页时打不开；-2：核验确认打不开或不是全文
+  DS.vinfo = Object.assign(vi, { none: !src.length && !urls.length, unv: raw.filter(x => !x._vf).length });
   return raw.slice(0, 10).map(x => {
     let src = "web", id = "", url = String(x.url).trim();
     const gm = url.match(/^https?:\/\/(?:www\.)?theguardian\.com\/([^?#]+)/); if (gm) { src = "gu"; id = gm[1].replace(/\/$/, ""); }
@@ -4581,8 +4610,10 @@ async function dExpand(chained) {
       try { add = await dWeb(boards, d.q, sig, boards.some(b => b.ai) ? 8 : 6); }
       catch (e) { if (e && e.code === "abort") throw e; const m = (e && e.message) || ""; DS.webErr = m || "未知错误"; DS.warn.push("AI 深度搜索出错（" + wp.name + (AI_RT.model ? " · " + AI_RT.model : "") + "）：" + (m || "未知错误")); }
       const v = DS.vinfo;
-      if (v) dStep((v.none ? "模型没有返回搜索来源，链接未能核验" : "搜索来源 " + v.src + " 条" + (v.read ? "，打开核验 " + v.read + " 篇" : "")) + (v.bad ? "；" + v.bad + " 篇打不开已去掉" : "") + (v.unv ? "；" + v.unv + " 条链接不在搜索结果里，已去掉" : "") + (v.dom ? "；" + v.dom + " 篇不在指定网站，已去掉" : ""), add.length ? "ok" : "err");
-      else dStep("", add.length ? "ok" : "err");
+      if (v) {
+        dStep("模型给出 " + v.got + " 篇" + (v.q ? "，搜索 " + v.q + " 次" : "") + (v.src ? "，搜索来源 " + v.src + " 条" : "") + (v.read ? "，读取网页 " + v.read + " 个" : "") + (v.dom ? "；" + v.dom + " 篇不在指定网站，已去掉" : "") + (v.bad ? "；" + v.bad + " 篇读取网页时打不开，已去掉" : "") + (v.chk ? "；另外打开核验 " + v.chk + " 条：" + v.keep + " 条能读到全文，" + v.drop + " 条打不开或不是全文已去掉" : "") + (v.vErr ? "；核验没做成（" + v.vErr + "），" + v.unv + " 条标为未核验" : "") + "；最后留下 " + add.length + " 篇");
+        dStep("", add.length ? "ok" : "err");
+      } else dStep("", add.length ? "ok" : "err");
       if (AI_RT.fb && Date.now() - AI_RT.fb.at < 300000) DS.warn.push(AI_RT.fb.from + " 不可用，已自动改用 " + AI_RT.fb.to + "。");
     }
     if (add.length < 3 && !(dWebOK() && (d.ss.length || dDomains().length))) {
@@ -4601,7 +4632,7 @@ async function dExpand(chained) {
       } catch (e) { if (e && e.code === "abort") throw e; if (!add.length) throw e; dStep("", "err"); DS.warn.push("补充检索失败（" + ((e && e.message) || "未知错误") + "），先显示联网找到的 " + add.length + " 篇。"); }
     }
     const keys = new Set(prev.map(x => x.k)), fresh = add.filter(x => !keys.has(x.k) && !known.has(x.url));
-    d.last = { at: Date.now(), items: fresh.concat(prev).slice(0, 24), ai: 1 };
+    if (fresh.length || !d.last) d.last = { at: Date.now(), items: fresh.concat(prev).slice(0, 24), ai: 1 };
     DS.busy = false; dscSave();
     if (!fresh.length) DS.err = DS.webErr ? "AI 深度搜索失败：" + DS.webErr : "AI 深度搜索没有找到新的文章，换几个板块、关键词或放宽来源限定再试。"; else toast("AI 新找到 " + fresh.length + " 篇");
   } catch (e) {
@@ -4726,7 +4757,7 @@ function dBadge(x) {
 }
 function dCard(x) {
   const b = DBMAP[x.b], mins = x.words ? Math.max(1, Math.round(x.words / 180)) : 0, busy = DS.busyK === x.k;
-  return `<div class="dcard"><div class="dmeta">${dBadge(x)}${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}${x.ai ? `<span class="dai1">${x.viaWeb ? "AI 联网" : "AI 精选"}</span>` : ""}${x.viaWeb && x.vf ? `<span class="dvf" title="${x.vf === 2 ? "AI 已打开这篇文章确认正文可读" : "链接出现在真实的搜索结果里"}">${x.vf === 2 ? "✓ 已打开核验" : "✓ 来源已核验"}</span>` : ""}</div>
+  return `<div class="dcard"><div class="dmeta">${dBadge(x)}${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}${x.ai ? `<span class="dai1">${x.viaWeb ? "AI 联网" : "AI 精选"}</span>` : ""}${x.viaWeb && x.vf ? `<span class="dvf" title="${x.vf === 2 ? "AI 已打开这篇文章确认正文可读" : "链接出现在真实的搜索结果里"}">${x.vf === 2 ? "✓ 已打开核验" : "✓ 来源已核验"}</span>` : x.viaWeb ? `<span class="dvf dvf0" title="没能打开这个链接确认，打开前请留意">未核验</span>` : ""}</div>
   <h3 lang="en">${esc(x.title)}</h3>${x.zh ? `<div class="dzh">${esc(x.zh)}</div>` : ""}
   ${x.sum ? `<p class="dsum">${esc(x.sum)}</p>` : x.en ? `<p class="dsum" lang="en">${esc(x.en.length > 220 ? x.en.slice(0, 220).replace(/\s+\S*$/, "") + "…" : x.en)}</p>` : ""}
   ${x.why ? `<div class="dwhy">${I.spark}<span>${esc(x.why)}</span></div>` : ""}
