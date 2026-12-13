@@ -402,7 +402,7 @@ function vLib() {
   <div class="libgrid">${list.map(a => {
     const p = progOf(a.id), cur = a.id === S.cur.art, d = ds.has(a.id), ab = S.abandoned.includes(a.id);
     const [c1] = CATCOL[a.cat];
-    return `<button class="acard" data-act="libopen" data-id="${a.id}"><span class="stripe" style="background:${c1}"></span>
+    return `<button class="acard" data-act="libopen" data-id="${a.id}">${cover({ id: a.id, title: a.title, cat: a.cat, st: "ted" })}
     <span class="state">${d ? '<span class="tag g">已完成</span>' : cur ? '<span class="tag">本周</span>' : ab ? '<span class="tag r">已放弃</span>' : ""}</span>
     <span class="faint" style="font-size:11.5px">${a.cat} · ${esc(a.sub)}</span><h3>${esc(a.title)}</h3><span class="zh">${esc(a.titleZh)}</span>
     <span class="meta">${hasTR(a.id) ? `<span class="tag">全文 ${TX(a.id).mods.length} 部分${TR[a.id].audio ? " · 原声" : ""}</span>` : `<span>导读 ${a.words} 词</span>`}<span>·</span><span>TED ${a.ted.year} · ${esc(a.ted.speaker)}</span>${p > 0 && !d ? `<span class="tag">${Math.round(p * 100)}%</span>` : ""}</span></button>`;
@@ -884,7 +884,7 @@ function vPrefs() {
   <div class="panel set">
    <div class="setrow"><div class="l"><b>正文字号</b><span>阅读区英文与中文字号</span></div><div class="row"><input type="range" id="fsr" min="14" max="26" step="1" value="${S.set.fs}"><span class="num" id="fsv">${S.set.fs}px</span></div></div>
    <div class="setrow col"><div class="l"><b>主题配色</b><span>白天、傍晚、夜晚各有适合的配色；也可以点左上角头像快速切换</span></div>${skinGrid()}</div>
-   <div class="setrow"><div class="l"><b>英文正文字体</b><span>默认微软雅黑；Literata 为专为长文阅读设计的衬线体</span></div><div class="seg"><button class="${S.set.font === "yahei" ? "on" : ""}" data-act="font" data-k="yahei">微软雅黑</button><button class="${S.set.font === "serif" ? "on" : ""}" data-act="font" data-k="serif" style="font-family:var(--serif)">Literata</button></div></div>
+   <div class="setrow"><div class="l"><b>英文正文字体</b><span>默认系统字体（iPhone 上为苹方 / San Francisco，Windows 上为微软雅黑）；Literata 为专为长文阅读设计的衬线体</span></div><div class="seg"><button class="${S.set.font === "yahei" ? "on" : ""}" data-act="font" data-k="yahei">系统字体</button><button class="${S.set.font === "serif" ? "on" : ""}" data-act="font" data-k="serif" style="font-family:var(--serif)">Literata</button></div></div>
    <div class="setrow"><div class="l"><b>发音</b><span>查词与通读默认口音</span></div><div class="seg"><button class="${S.set.voice === "us" ? "on" : ""}" data-act="acc" data-a="us">美式</button><button class="${S.set.voice === "uk" ? "on" : ""}" data-act="acc" data-a="uk">英式</button></div></div>
    <div class="setrow"><div class="l"><b>动效</b><span>奖励彩带、火焰与卡片流光</span></div><button class="switch ${S.set.motion ? "on" : ""}" data-act="motion" aria-label="动效开关"></button></div>
    <div class="setrow"><div class="l"><b>你的名字</b><span>显示在结业证书上</span></div><input type="text" id="nmin" class="txt" maxlength="20" placeholder="${esc(Cloud.name || "学习者")}" value="${esc(S.set.name || "")}"></div>
@@ -1673,6 +1673,8 @@ function render() {
   }
   const fn = { home: vHome, jing: vJing, short: vShort, review: vReview, read: vRead, practice: vPractice, reward: vReward, export: vExport, prefs: vPrefs, imp: vImp, disc: vDisc }[VIEW] || vHome;
   v.innerHTML = fn();
+  { const r = document.documentElement; r.classList.toggle("hasLT", !!v.querySelector(":scope > .lt, :scope > .sechead:first-child h2")); r.classList.remove("scrolled", "tbmin"); }
+  v.querySelectorAll(".empty:not(.noill)").forEach((el, i) => { if (!el.querySelector(".eill") && el.textContent.length > 8) el.insertAdjacentHTML("afterbegin", svgEmpty(["book", "cards", "quote"][i % 3])); });
   if (VIEW === "read") afterRead();
   if (VIEW === "practice") afterPractice();
   if (FULL) drawBar();
@@ -1693,6 +1695,62 @@ function weekDaysHTML() {
   for (let i = 0; i < 7; i++) { const k = addDays(S.cur.weekStart, i); const d = parseD(k); days.push(`<div class="d ${i === wd ? "today" : ""} ${i >= 4 ? "pick" : ""} ${S.days.includes(k) ? "studied" : ""}"><b class="num">${d.getDate()}</b>周${WK[d.getDay()]}</div>`); }
   return `<div class="week">${days.join("")}</div><div class="faint" style="font-size:11.5px;margin-top:6px">本周第 ${wd + 1} 天 · 金色为最后 3 天（可选下周推送）· 绿色为已学习的日子</div>`;
 }
+/* ---------- v1.14 视觉组件：生成封面 / 进度环 / 本周打卡 / 学习足迹 ---------- */
+function uHash(s) { let h = 2166136261; for (const ch of String(s || "")) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function uMix(hex, amt) {   // amt<0 加深，amt>0 提亮
+  const n = parseInt(hex.slice(1), 16), f = v => Math.max(0, Math.min(255, Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt)));
+  return "#" + [n >> 16 & 255, n >> 8 & 255, n & 255].map(f).map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+/* 每篇文章一张确定的封面：配色来自主题分类，纹样来自来源类型，几何细节来自标题哈希 */
+function cover(o) {
+  const cat = o.cat && CATCOL[o.cat] ? o.cat : "其他", [c1, c2] = CATCOL[cat], h = uHash(o.id || o.title), r = k => ((h >>> k) & 255) / 255;
+  const st = o.st || "mine", lt = uMix(c2, .35), dk = uMix(c1, -.38), id = "cv" + h.toString(36) + st;
+  let art = "";
+  if (st === "ted") art = `<circle cx="${24 + r(0) * 16}" cy="${30 + r(8) * 12}" r="${17 + r(16) * 6}" fill="${c2}" opacity=".85"/><circle cx="${40 - r(4) * 8}" cy="${44 + r(12) * 6}" r="${7 + r(20) * 4}" fill="${lt}" opacity=".9"/><rect x="6" y="7" width="13" height="4.5" rx="1" fill="#E62B1E"/>`;
+  else if (st === "news") { for (let i = 0; i < 6; i++) art += `<rect x="7" y="${14 + i * 6.4}" width="${18 + ((h >>> (i * 3)) & 15) * 2}" height="2.4" rx="1.2" fill="${i ? lt : "#FFFFFF"}" opacity="${i ? .55 : .9}"/>`; art += `<rect x="7" y="7" width="46" height="1.4" fill="#FFFFFF" opacity=".7"/>`; }
+  else if (st === "classic") art = `<rect x="5" y="5" width="50" height="70" rx="2" fill="none" stroke="${lt}" stroke-width="1" opacity=".8"/><rect x="8" y="8" width="44" height="64" rx="1" fill="none" stroke="${lt}" stroke-width=".5" opacity=".6"/><path d="M30 ${26 + r(2) * 6}l7 8-7 8-7-8z" fill="${c2}"/><circle cx="30" cy="${34 + r(2) * 6}" r="2" fill="#FFFFFF" opacity=".85"/>`;
+  else if (st === "wiki") { for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) { const on = (h >>> ((y * 4 + x) % 30)) & 1; art += `<rect x="${8 + x * 11.5}" y="${10 + y * 11.5}" width="9" height="9" rx="1.5" fill="${on ? c2 : lt}" opacity="${on ? .9 : .28}"/>`; } }
+  else if (st === "exam") { for (let i = 0; i < 7; i++) art += `<line x1="8" x2="52" y1="${14 + i * 7}" y2="${14 + i * 7}" stroke="${lt}" stroke-width=".8" opacity=".55"/>`; art += `<path d="M18 40l7 7 15-17" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`; }
+  else if (st === "x") { for (let i = -4; i < 8; i++) art += `<line x1="${i * 9}" y1="0" x2="${i * 9 + 40}" y2="80" stroke="${lt}" stroke-width="2.2" opacity=".32"/>`; art += `<text x="30" y="46" text-anchor="middle" font-family="Georgia,serif" font-size="24" font-weight="700" fill="#FFFFFF" opacity=".92">X</text>`; }
+  else if (st === "web") { const cx = r(0) > .5 ? 60 : 0; for (let i = 1; i < 6; i++) art += `<circle cx="${cx}" cy="0" r="${i * 11 + r(8) * 4}" fill="none" stroke="${i % 2 ? lt : c2}" stroke-width="${i % 2 ? 1.2 : 3.4}" opacity="${i % 2 ? .5 : .8}"/>`; }
+  else { for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) art += `<circle cx="${9 + x * 10.5}" cy="${10 + y * 9.5}" r="${((h >>> ((x + y * 5) % 29)) & 3) * .5 + .7}" fill="${lt}" opacity=".5"/>`; }
+  const g = CATGLYPH[cat] || "读";
+  return `<span class="cv${o.big ? " big" : ""}" aria-hidden="true"><svg viewBox="0 0 60 80" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${dk}"/></linearGradient></defs><rect width="60" height="80" fill="url(#${id})"/>${art}<rect x="0" y="0" width="3" height="80" fill="#000000" opacity=".16"/></svg>${o.big && o.title ? `<b class="cvt" lang="en">${esc(o.title)}</b>` : ""}<i class="cvg">${g}</i></span>`;
+}
+/* 进度环：p 0–1 */
+function ring(p, size, label, cls) {
+  const R = 15.5, C = 2 * Math.PI * R, v = Math.max(0, Math.min(1, p || 0));
+  return `<span class="uring ${cls || ""}" style="--sz:${size || 56}px"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="${R}" class="rt"/><circle cx="18" cy="18" r="${R}" class="rv" stroke-dasharray="${(C * v).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 18 18)"/></svg><b>${label != null ? label : Math.round(v * 100) + "<small>%</small>"}</b></span>`;
+}
+/* 本周 7 天打卡点 */
+function weekDots() {
+  const s = wkStart(todayK()), t = todayK(), set = new Set(S.days), nm = ["一", "二", "三", "四", "五", "六", "日"];
+  return `<div class="wdots">${nm.map((n, i) => { const k = addDays(s, i), on = set.has(k), fut = k > t; return `<span class="${on ? "on" : ""} ${k === t ? "now" : ""} ${fut ? "fut" : ""}"><i>${on ? "✓" : ""}</i><em>${n}</em></span>`; }).join("")}</div>`;
+}
+/* 学习足迹：最近 N 周（每列一周，周一在上），颜色深浅 = 当天学习时长 */
+function heatmap(weeks) {
+  const t = tmS(), set = new Set(S.days), end = todayK(), s0 = addDays(wkStart(end), -7 * ((weeks || 15) - 1));
+  let cols = "", total = 0, act = 0;
+  for (let w = 0; w < (weeks || 15); w++) {
+    let cells = "";
+    for (let d = 0; d < 7; d++) {
+      const k = addDays(s0, w * 7 + d), sec = t.day[k] || 0, on = set.has(k) || sec > 0;
+      if (k > end) { cells += `<i class="fut"></i>`; continue; }
+      const lv = !on ? 0 : sec >= 1800 ? 4 : sec >= 900 ? 3 : sec >= 300 ? 2 : 1;
+      if (on) act++; total += sec;
+      cells += `<i class="l${lv}" title="${k}${sec ? " · " + Math.round(sec / 60) + " 分钟" : on ? " · 已学习" : ""}"></i>`;
+    }
+    cols += `<span>${cells}</span>`;
+  }
+  return { html: `<div class="heat">${cols}</div>`, act, mins: Math.round(total / 60) };
+}
+function svgEmpty(kind) {   // 空状态插图
+  const book = `<svg viewBox="0 0 120 80" class="eill"><rect x="22" y="14" width="34" height="50" rx="3" fill="var(--soft)"/><rect x="64" y="14" width="34" height="50" rx="3" fill="var(--soft)"/><path d="M60 18v48" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/><path d="M28 26h20M28 33h16M28 40h20M70 26h20M70 33h16M70 40h20" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" opacity=".45"/><circle cx="96" cy="16" r="6" fill="var(--gold)" opacity=".8"/></svg>`;
+  const cards = `<svg viewBox="0 0 120 80" class="eill"><rect x="30" y="20" width="44" height="52" rx="6" fill="var(--soft)" transform="rotate(-8 52 46)"/><rect x="44" y="14" width="44" height="52" rx="6" fill="var(--card)" stroke="var(--accent)" stroke-width="2"/><path d="M54 32h24M54 40h18M54 48h22" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" opacity=".5"/></svg>`;
+  const quote = `<svg viewBox="0 0 120 80" class="eill"><rect x="20" y="18" width="80" height="44" rx="10" fill="var(--soft)"/><path d="M40 34c-4 0-6 3-6 6s2 6 6 6M54 34c-4 0-6 3-6 6s2 6 6 6" stroke="var(--accent)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M64 36h22M64 44h16" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" opacity=".45"/></svg>`;
+  return { book, cards, quote }[kind] || book;
+}
+
 function vHome() {
   const a = S.cur.art && AMAP[S.cur.art] ? AMAP[S.cur.art] : null;
   const wd = Math.max(0, weekDay()), st = streak(), lv = levelOf(S.xp), m = multOf(st);
@@ -1700,44 +1758,49 @@ function vHome() {
   let push;
   if (a) {
     const p = progOf(a.id), done = isDone(a.id), T = TR[a.id], X = TX(a.id), [c1, c2] = CATCOL[a.cat] || CATCOL["其他"];
-    push = `<div class="push"><svg class="art" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="${c1}"/><circle cx="70" cy="34" r="24" fill="${c2}"/></svg>
+    const im = ITEMS[a.id] || {};
+    push = `<div class="push haspush"><div class="pcover">${cover({ id: a.id, title: a.title, cat: a.cat, st: im.id ? srcType(im) : "ted", big: 1 })}</div>
       <div class="eyebrow"><span class="tag" style="background:${c1};color:#FFFFFF">${a.cat}</span><span>本周精读</span><span>·</span><span>第 ${jingDone().length + (done ? 0 : 1)} 篇</span></div>
       <h1>${esc(a.title)}</h1><div class="zh">${a.ted.speaker ? esc(a.ted.speaker) + " · " : ""}${T ? T.words + " 词 · " + X.mods.length + " 个部分" : ""}${T && T.audio ? " · 已导入原声" : ""}${T && T.zhMode && T.zhMode !== "none" ? " · 中英对照" : ""}</div>
-      <div class="prog" style="margin-top:14px"><div class="bar"><i style="width:${Math.round(p * 100)}%"></i></div><span class="num">${Math.round(p * 100)}%</span></div>
+      <div class="pring">${ring(p, 58)}<div><b>${done ? "本周已读完" : p > 0 ? "已读 " + Math.round(p * 100) + "%" : "还没开始"}</b><span>${T ? "共 " + X.mods.length + " 个部分 · 约 " + Math.max(1, Math.round(T.words / 180)) + " 分钟" : "本周计划分几天读完"}</span></div></div>
       <div class="row" style="margin-top:14px">${done ? `<span class="tag g">本周已完成</span><button class="btn ghost" data-act="read" data-id="${a.id}">再读一遍</button><button class="btn" data-act="go" data-v="jing">选下一篇</button>${homeDiscHTML()}` :
       `<button class="btn" data-act="read" data-id="${a.id}">${p > 0 ? "继续精读" : "开始精读"}</button>${T && T.audio ? `<button class="btn ghost" data-act="go" data-v="practice" data-a="s-listen">${I.ear}听现场原声</button>` : `<button class="btn ghost" data-act="homeaudio">${I.ear}添加现场原声</button>`}`}</div>
       ${planHTML(a, wd, done)}${weekDaysHTML()}</div>`;
   } else {
-    push = `<div class="push noitem"><div class="eyebrow"><span class="tag g">精读学习</span></div><h1>还没有本周精读</h1>
+    push = `<div class="push noitem"><div class="pshelf" aria-hidden="true">${["科技", "哲学", "历史", "人生感悟", "旅游"].map((c, i) => cover({ id: "shelf" + i, cat: c, st: ["ted", "classic", "news", "web", "wiki"][i] })).join("")}</div><div class="eyebrow"><span class="tag g">精读学习</span></div><h1>还没有本周精读</h1>
       <div class="zh">导入一篇英文材料（TED 讲稿、文章、PDF、Word、字幕都可以），一键生成精读推送：自动拆成几个部分，按一周计划分阶段读完。</div>
       <div class="row" style="margin-top:14px"><button class="btn" data-act="go" data-v="imp">${I.plus}导入内容，生成推送</button>${homeDiscHTML()}<button class="btn ghost" data-act="go" data-v="jing" data-a="s-rec">推荐演讲</button></div>
       ${q.length ? `<div style="margin-top:14px"><b style="font-size:13px">精读库里待读的内容</b><div class="topics">${q.slice(0, 6).map(id => `<button class="topic" data-act="setpush" data-id="${id}">${esc(ITEMS[id].title)}</button>`).join("")}</div><div class="faint" style="font-size:11.5px;margin-top:6px">点一篇即设为本周精读</div></div>` : ""}</div>`;
   }
   const sh = ARTS.find(x => !isDone(x.id));
-  return `${installCard()}
+  const now = new Date(), tm = tmS(), goal = Math.max(5, (tm.plan && tm.plan.mins) || 30), todayMin = Math.floor((tm.day[todayK()] || 0) / 60);
+  const yr = todayK().slice(0, 4), doneYr = jingDone().filter(d => (d.d || "").slice(0, 4) === yr).slice().reverse();
+  return `<div class="lt"><span class="ltd">${now.getMonth() + 1}月${now.getDate()}日 星期${"日一二三四五六"[now.getDay()]}</span><h1>今日</h1></div>${installCard()}
   ${S.cur.ext && a ? `<div class="banner" style="margin-bottom:12px"><span>本篇已延期 ${S.cur.ext} 周，保持节奏就好。</span></div>` : ""}
   <div class="hero" id="s-push">${push}
     <div class="statcol">
-      <div class="panel streak">${flameSVG}<div><div class="big">${st}<span style="font-size:14px;font-weight:400"> 天</span></div><div class="muted">连续学习 · 当前奖励 ×${m}</div><div class="faint" style="font-size:12px">${st >= 30 ? "已达最高倍率" : "再坚持 " + ([3, 7, 14, 30].find(x => x > st) - st) + " 天，倍率提升"}</div></div></div>
-      <div class="panel"><div class="row" style="justify-content:space-between"><b>Lv.${lv.i} ${lv.name}</b><span class="muted num">${S.xp} XP</span></div>
-        <div class="bar gold" style="margin-top:8px"><i style="width:${lv.next ? Math.round((S.xp - lv.base) / (lv.next - lv.base) * 100) : 100}%"></i></div>
-        <div class="kv" style="margin-top:10px"><div><b>${jingDone().length}</b><span>精读完成</span></div><div><b>${Object.keys(VOC).length}</b><span>点学单词</span></div><div><b>${Object.keys(SEN).length}</b><span>分析句子</span></div></div></div>
+      <div class="panel goalp"><div class="srow">${ring(todayMin / goal, 68, todayMin + "<small>分</small>")}<div class="gtx"><b>今日阅读</b><span>${todayMin >= goal ? "今日目标已达成" : "目标 " + goal + " 分钟，还差 " + (goal - todayMin) + " 分钟"}</span><span class="stk">${flameSVG}<b class="num">${st}</b> 天连续<em>奖励 <b class="multv">×${m}</b>${st >= 30 ? "" : " · 再 " + ([3, 7, 14, 30].find(x => x > st) - st) + " 天升级"}</em></span></div></div>${weekDots()}</div>
+      <div class="panel lvlp"><div class="srow">${ring(lv.next ? (S.xp - lv.base) / (lv.next - lv.base) : 1, 62, "Lv." + lv.i, "gold")}<div><b class="lvn">${esc(lv.name)}</b><div class="muted num">${S.xp} XP${lv.next ? " · 距下一级 " + (lv.next - S.xp) : ""}</div></div></div>
+        <div class="kv3"><div>${I.book || ""}<b>${jingDone().length}</b><span>精读完成</span></div><div>${I.spark}<b>${Object.keys(VOC).length}</b><span>点学单词</span></div><div>${I.chat || ""}<b>${Object.keys(SEN).length}</b><span>分析句子</span></div></div></div>
+      ${(() => { const hm = heatmap(26); return `<div class="panel heatp"><div class="row" style="justify-content:space-between"><b>学习足迹</b><span class="muted" style="font-size:12px">近半年 · ${hm.act} 天${hm.mins ? " · " + hm.mins + " 分钟" : ""}</span></div>${hm.html}<div class="heatlg"><span>少</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>多</span></div></div>`; })()}
       <div class="panel"><div class="row" style="justify-content:space-between"><b>本周考试</b><span class="muted" style="font-size:12px">每周两次 · 约 10 题</span></div>
         <div class="row" style="margin-top:8px">${examBtn(1, exA, wd)}${examBtn(2, exB, wd)}</div></div>
     </div>
   </div>
+  <div class="sec" id="s-shelf"><div class="sechead"><h2>今年读完</h2><span class="muted" style="font-size:13px">${doneYr.length} 篇精读</span></div>
+    <div class="shelf">${doneYr.map(d => { const it = ITEMS[d.a] || {}, aa = AMAP[d.a] || {}; return `<button class="sbook" data-act="read" data-id="${d.a}" title="${esc(aa.title || it.title || "")}">${cover({ id: d.a, title: aa.title || it.title, cat: aa.cat, st: it.id ? srcType(it) : "ted" })}<span>${esc(aa.title || it.title || "")}</span></button>`; }).join("")}<button class="sbook slot" data-act="go" data-v="${a ? "jing" : "imp"}"><span class="cvslot">${I.plus}</span><span>${doneYr.length ? "下一本" : "读完的精读会摆在这里"}</span></button></div></div>
   ${a ? `<div class="sec" id="s-next"><div class="sechead"><h2>下周推送</h2><span class="muted" style="font-size:12px">${canPick ? "现在可以选择" : "本周最后 3 天开放（还有 " + Math.max(0, 4 - wd) + " 天）"}</span></div>
     <div class="panel">${q.length ? `<div class="muted" style="font-size:13px">${S.nextPick && ITEMS[S.nextPick] ? "已选：<b>" + esc(ITEMS[S.nextPick].title) + "</b>，下周自动推送。" : "从精读库里选一篇作为下周推送；不选则按导入顺序推送。"}</div>
       <div class="topics">${q.map(id => `<button class="topic ${S.nextPick === id ? "on" : ""}" data-act="nextpick" data-id="${id}" ${canPick ? "" : "disabled"}>${esc(ITEMS[id].title)}</button>`).join("")}</div>` : `<div class="muted" style="font-size:13px">精读库里没有待读内容。导入新内容后，下周会自动推送。</div>`}
       <div class="row" style="margin-top:10px"><button class="btn sm ghost" data-act="go" data-v="imp">${I.plus}导入新内容</button></div></div></div>` : ""}
   ${sh ? `<div class="sec"><div class="sechead"><h2>今日短篇</h2><button class="linkbtn" data-act="go" data-v="short">全部 20 篇</button></div>
-    <button class="acard wide" data-act="read" data-id="${sh.id}"><span class="stripe" style="background:${CATCOL[sh.cat][0]}"></span><span class="faint" style="font-size:11.5px">${sh.cat} · ${esc(sh.sub)} · 约 ${sh.words} 词</span><h3>${esc(sh.title)}</h3><span class="zh">${esc(sh.titleZh)}</span></button></div>` : ""}
+    <button class="acard wide" data-act="read" data-id="${sh.id}">${cover({ id: sh.id, title: sh.title, cat: sh.cat, st: "ted" })}<span class="faint" style="font-size:11.5px">${sh.cat} · ${esc(sh.sub)} · 约 ${sh.words} 词</span><h3>${esc(sh.title)}</h3><span class="zh">${esc(sh.titleZh)}</span></button></div>` : ""}
   <div class="sec" id="s-rules"><div class="sechead"><h2>学习规则</h2></div>
     <div class="rules">
-      <div class="rule">${I.calendar}<div><b>一周一篇精读</b>导入内容后一键生成推送，自动拆成几个部分，按计划分几天读完，最后通过小测验即算完成。</div></div>
-      <div class="rule">${I.flag}<div><b>可以延期</b>到期没读完，可以延期一周继续，也可以换成下一篇。</div></div>
-      <div class="rule">${I.swap}<div><b>换文章要"放弃"</b>本周精读没读完时，改学精读库里的另一篇，需要先点"放弃"。</div></div>
-      <div class="rule">${I.gift}<div><b>连续越久奖励越大</b>连续 3/7/14/30 天，经验倍率 ×1.2/1.5/2/3，卡片也更稀有。20 篇精读完成后开放终极考试。</div></div>
+      <div class="rule">${I.calendar}<div><b>一周一篇精读</b>自动拆成几部分，按计划几天读完，小测验通过即完成</div></div>
+      <div class="rule">${I.flag}<div><b>可以延期</b>没读完可延一周，也可以换下一篇</div></div>
+      <div class="rule">${I.swap}<div><b>换文章先"放弃"</b>本周没读完时，改学别篇要先点"放弃"</div></div>
+      <div class="rule">${I.gift}<div><b>连续越久奖励越大</b>3/7/14/30 天：经验 ×1.2/1.5/2/3，卡片更稀有；读完 20 篇开放终极考试</div></div>
     </div></div>`;
 }
 
@@ -1745,14 +1808,14 @@ function vHome() {
 function jingCard(m) {
   const a = AMAP[m.id], p = progOf(m.id), d = isDone(m.id), cur = m.id === S.cur.art, ab = S.abandoned.includes(m.id), T = TR[m.id];
   const st = srcType(m), sc = SRCT[st], pub = pubName(m), who = [pub && pub !== "TED" ? pub : "", m.speaker && m.speaker !== pub ? m.speaker : ""].filter(Boolean).join(" · ");
-  return `<button class="acard" data-act="jingopen" data-id="${m.id}"><span class="stripe" style="background:${sc[1]}"></span>
+  return `<button class="acard" data-act="jingopen" data-id="${m.id}">${cover({ id: m.id, title: m.title, cat: a.cat, st })}
   <span class="state">${d ? '<span class="tag g">已完成</span>' : cur ? '<span class="tag">本周</span>' : ab ? '<span class="tag r">已放弃</span>' : m.id === S.nextPick ? '<span class="tag g">下周</span>' : ""}</span>
   <span class="acsrc"><span class="stag" style="--h:${sc[1]}">${sc[0]}</span><span class="ttag">${esc(a.cat)}</span></span>${who ? `<span class="faint acwho">${esc(who)}</span>` : ""}<h3>${esc(m.title)}</h3>
   <span class="zh">${T ? T.words + " 词 · " + TX(m.id).mods.length + " 个部分" : ""}${T && T.audio ? " · 原声" : ""}${T && T.zhMode && T.zhMode !== "none" ? " · 中英" : ""}</span>
   <span class="meta"><span>导入于 ${fmtDate(m.at)}</span>${p > 0 && !d ? `<span class="tag">${Math.round(p * 100)}%</span>` : ""}</span></button>`;
 }
 function recList(btnLabel) {
-  return `<div class="reclist">${ARTS.map(a => `<div class="rec"><span class="stripe" style="background:${CATCOL[a.cat][0]}"></span><div class="rt"><b>${esc(a.ted.title)}</b><span>${esc(a.ted.speaker)} · ${a.ted.year} · ${a.cat}</span></div><div class="row"><a class="btn sm ghost" href="${esc(a.ted.url)}/transcript?language=en" target="_blank" rel="noopener">讲稿</a>${FULL ? `<button class="btn sm" data-act="imprec" data-id="${a.id}">${btnLabel}</button>` : ""}</div></div>`).join("")}</div>`;
+  return `<div class="reclist">${ARTS.map(a => `<div class="rec">${cover({ id: a.id, title: a.ted.title, cat: a.cat, st: "ted" })}<div class="rt"><b>${esc(a.ted.title)}</b><span>${esc(a.ted.speaker)} · ${a.ted.year} · ${a.cat}</span></div><div class="row"><a class="btn sm ghost" href="${esc(a.ted.url)}/transcript?language=en" target="_blank" rel="noopener">讲稿</a>${FULL ? `<button class="btn sm" data-act="imprec" data-id="${a.id}">${btnLabel}</button>` : ""}</div></div>`).join("")}</div>`;
 }
 function vJing() {
   const items = Object.values(ITEMS).sort((x, y) => y.at - x.at);
@@ -1780,7 +1843,7 @@ function vShort() {
   <div class="cattabs">${["全部"].concat(CATS).map(c => `<button class="${LIB_CAT === c ? "on" : ""}" data-act="cat" data-c="${c}">${c}${c !== "全部" ? " " + ARTS.filter(a => a.cat === c).length : ""}</button>`).join("")}</div>
   <div class="libgrid">${list.map(a => {
     const p = progOf(a.id), d = ds.has(a.id); const [c1] = CATCOL[a.cat];
-    return `<button class="acard" data-act="read" data-id="${a.id}"><span class="stripe" style="background:${c1}"></span>
+    return `<button class="acard" data-act="read" data-id="${a.id}">${cover({ id: a.id, title: a.title, cat: a.cat, st: "ted" })}
     <span class="state">${d ? '<span class="tag g">已完成</span>' : ""}</span>
     <span class="faint" style="font-size:11.5px">${a.cat} · ${esc(a.sub)}</span><h3>${esc(a.title)}</h3><span class="zh">${esc(a.titleZh)}</span>
     <span class="meta"><span>约 ${a.words} 词</span><span>·</span><span>TED ${a.ted.year} · ${esc(a.ted.speaker)}</span>${p > 0 && !d ? `<span class="tag">${Math.round(p * 100)}%</span>` : ""}</span></button>`;
@@ -4153,6 +4216,7 @@ function tmStart() {
   if (TM.iv) return;
   ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => document.addEventListener(ev, tmBump, { capture: true, passive: true }));
   window.addEventListener("scroll", tmBump, { capture: true, passive: true });
+  { let y0 = 0; window.addEventListener("scroll", () => { const y = window.scrollY || 0, r = document.documentElement; r.classList.toggle("scrolled", y > 44); if (y > y0 + 8 && y > 160) r.classList.add("tbmin"); else if (y < y0 - 8 || y < 100) r.classList.remove("tbmin"); y0 = y; }, { passive: true }); }
   document.addEventListener("visibilitychange", () => {
     const now = Date.now(); TM.last = now;
     if (document.hidden) { TM.bg = AUD.el && !AUD.el.paused ? { w: now, a: AUD.el.currentTime, tot: tmS().tot, r: AUD.el.playbackRate || 1 } : null; save(); return; }
@@ -4910,7 +4974,7 @@ function dBadge(x) {
 }
 function dCard(x) {
   const b = DBMAP[x.b], mins = x.words ? Math.max(1, Math.round(x.words / 180)) : 0, busy = DS.busyK === x.k;
-  return `<div class="dcard"><div class="dmeta">${dBadge(x)}${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}${x.ai ? `<span class="dai1">${x.viaWeb ? "AI 联网" : "AI 精选"}</span>` : ""}${x.viaWeb && x.ev ? `<span class="dvf dq ${x.meh ? "dq1" : ""}" title="${x.full ? "已读完全文，按 5 项标准打分" : "按 5 项标准打分"}">${x.full ? "✓ 读全文 · " : ""}质量 ${x.qs} 分${x.meh ? " · 分数一般" : ""}</span>` : x.viaWeb && x.ai && x.rd ? `<span class="dvf dvf0" title="评分没做成，打开前请留意">未评分</span>` : ""}</div>
+  return `<div class="dcard">${cover({ id: x.k, title: x.title, cat: (DBMAP[x.b] || {}).cat, st: x.st })}<div class="dmeta">${dBadge(x)}${x.words ? `<span class="num">${x.viaWeb ? "约 " : ""}${x.words.toLocaleString("en-US")} 词 · ${mins} 分钟</span>` : ""}${x.lv ? `<span class="dlv">${x.lv}</span>` : ""}${b ? `<span class="faint">${esc(b.n)}</span>` : ""}${x.ai ? `<span class="dai1">${x.viaWeb ? "AI 联网" : "AI 精选"}</span>` : ""}${x.viaWeb && x.ev ? `<span class="dvf dq ${x.meh ? "dq1" : ""}" title="${x.full ? "已读完全文，按 5 项标准打分" : "按 5 项标准打分"}">${x.full ? "✓ 读全文 · " : ""}质量 ${x.qs} 分${x.meh ? " · 分数一般" : ""}</span>` : x.viaWeb && x.ai && x.rd ? `<span class="dvf dvf0" title="评分没做成，打开前请留意">未评分</span>` : ""}</div>
   <h3 lang="en">${esc(x.title)}</h3>${x.zh ? `<div class="dzh">${esc(x.zh)}</div>` : ""}
   ${x.sum ? `<p class="dsum">${esc(x.sum)}</p>` : x.en ? `<p class="dsum" lang="en">${esc(x.en.length > 220 ? x.en.slice(0, 220).replace(/\s+\S*$/, "") + "…" : x.en)}</p>` : ""}
   ${x.why ? `<div class="dwhy">${I.spark}<span>${esc(x.why)}</span></div>` : ""}
