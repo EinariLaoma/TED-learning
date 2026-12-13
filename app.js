@@ -349,10 +349,18 @@ function applyThemeColor() {
   const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   if (bg) THEME_META.forEach(([m]) => { m.setAttribute("content", bg); m.removeAttribute("media"); });
 }
+/* 全屏状态栏：iOS 以 black-translucent 启动时，顶部安全区 > 0，顶栏延伸到灵动岛下；
+   这种模式下状态栏文字固定为白色，所以本次运行中切到浅色主题时，给状态栏区域垫一条深色底，下次打开自动换成浅色样式 */
+function applyStatusBar() {
+  const r = document.documentElement, top = parseFloat(getComputedStyle(r).paddingTop) || 0, sbt = top > 0 && (window.navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+  r.classList.toggle("sbt", !!sbt);
+  const dark = getComputedStyle(r).colorScheme.includes("dark") || /^(night|ink|ember)$/.test(S.set.skin) || (S.set.skin === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  r.classList.toggle("sblight", !!sbt && !dark);
+}
 function applySettings() {
   const r = document.documentElement;
   if (S.set.skin === "auto") delete r.dataset.skin; else r.dataset.skin = S.set.skin;
-  try { applyThemeColor(); } catch (e) {}
+  try { applyThemeColor(); applyStatusBar(); } catch (e) {}
   r.style.setProperty("--fs", S.set.fs + "px");
   r.style.setProperty("--read", S.set.font === "serif" ? "var(--serif)" : "var(--ui)");
   r.classList.toggle("nomotion", !S.set.motion);
@@ -5182,7 +5190,7 @@ document.addEventListener("click", e => {
     case "pdf": exportPdf(); break;
     case "xlsx": exportXlsx(); break;
     case "cert": closeModal(true); exportCert(); break;
-    case "skin": { S.set.skin = ds.k; save(); render(); const g = $(".mepop .skgrid"); if (g) g.outerHTML = skinGrid(); const sk = SKINS.find(x => x[0] === ds.k); if (sk) toast("已切换到「" + sk[1] + "」"); break; }
+    case "skin": { S.set.skin = ds.k; save(); render(); const g = $(".mepop .skgrid"); if (g) g.outerHTML = skinGrid(); const sk = SKINS.find(x => x[0] === ds.k); if (sk) toast(document.documentElement.classList.contains("sblight") ? "已切换到「" + sk[1] + "」，重新打开 App 后顶部状态栏会换成浅色" : "已切换到「" + sk[1] + "」"); break; }
     case "me": meOpen(); break;
     case "font": S.set.font = ds.k; save(); render(); break;
     case "motion": S.set.motion = !S.set.motion; save(); render(); break;

@@ -1191,3 +1191,15 @@ html[data-mode="S"] .rhead h1{font-size:22px}
 .hero{align-items:start}
 html[data-mode="S"] #view>.sechead:first-child{flex-direction:column;align-items:flex-start;gap:2px}
 html[data-mode="S"] #view>.sechead:first-child>.muted{font-size:13px}
+
+/* ---- v1.14.1 灵动岛 / 状态栏与顶栏连成一体 ---- */
+/* 系统状态栏模式（浅色主题）：状态栏颜色 = 主题色 = 页面底色，所以小屏顶栏也用实色底，两者无缝 */
+html[data-mode="S"]:not(.sbt) #topbar{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:transparent}
+html[data-mode="S"]:not(.sbt).scrolled #topbar,html[data-mode="S"]:not(.sbt):not(.hasLT) #topbar{border-bottom:1px solid var(--hair)}
+/* 全屏模式（深色主题）：顶栏向上延伸覆盖灵动岛区域，顶部透明、滚动后成毛玻璃，和 iOS 原生导航栏一致 */
+html.sbt[data-mode="S"] body::before{display:none}
+html.sbt[data-mode="S"] #topbar{top:0;margin-top:calc(-1 * env(safe-area-inset-top,0px));padding-top:calc(6px + env(safe-area-inset-top,0px));min-height:calc(50px + env(safe-area-inset-top,0px))}
+html.sbt[data-mode="S"].hasLT:not(.scrolled) #topbar{background:var(--bg)}
+html.sbt[data-mode="S"] .rtool{top:calc(env(safe-area-inset-top,0px) + 50px)}
+/* 全屏模式下本次切到了浅色主题：给状态栏区域垫深色底，保证白色时间、电量看得见 */
+html.sbt.sblight body::before{display:block;background:color-mix(in srgb,var(--ink) 88%,#000000);z-index:41}

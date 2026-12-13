@@ -18,7 +18,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="TED精读">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>/* 状态栏模式：深色主题用全屏（内容延伸到灵动岛下，状态栏文字为白色）；浅色主题保留系统状态栏并与顶栏同色 */
+(function(){var d=0;try{var s=JSON.parse(localStorage.getItem("tedjd:state")||"{}"),k=(s&&s.set&&s.set.skin)||"auto";d=/^(night|ink|ember)$/.test(k)||(k==="auto"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);}catch(e){}window.TED_SB=d?"black-translucent":"default";document.write('<meta name="apple-mobile-web-app-status-bar-style" content="'+window.TED_SB+'">');})();</script>
 <meta name="application-name" content="TED精读">
 <meta name="format-detection" content="telephone=no">
 <link rel="apple-touch-startup-image" href="splash/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
@@ -47,7 +48,7 @@
 <canvas id="fx"></canvas>
 <div id="pdfroot" aria-hidden="true"></div>
 <noscript><p style="padding:24px">请开启 JavaScript 后使用 TED 精读。</p></noscript>
-<script>window.TED_PLATFORM="pwa";window.TED_VERSION="1.14.0";</script>
+<script>window.TED_PLATFORM="pwa";window.TED_VERSION="1.14.1";</script>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>
