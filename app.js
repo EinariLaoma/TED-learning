@@ -719,7 +719,7 @@ function afterPractice() {
   const r = $("#rate"); if (r) r.addEventListener("input", e => { S.set.rate = +e.target.value; $("#ratev").textContent = S.set.rate.toFixed(2); save(); });
   $("#supload").addEventListener("change", e => { const f = e.target.files[0]; if (f) gotRecording(f, null, 0); });
   const vn = $("#vname"); if (vn) { const v = pickVoice(S.set.voice); vn.textContent = v ? "当前语音：" + v.name + "（" + v.lang + "）" : "设备语音加载中…"; }
-  if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio) audioLoad(PR_ID);
+  if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio && (!AUD.aid || AUD.aid === PR_ID || !AUD.bar) && !PLAY) audioLoad(PR_ID);
 }
 
 /* TTS */
@@ -733,33 +733,60 @@ function pickVoice(acc) {
   for (const p of pref) { const v = vs.find(x => x.name.includes(p)); if (v) return v; }
   return vs[0] || VOICES.find(v => v.lang && v.lang.startsWith("en")) || null;
 }
-function say(text, acc, quiet, onend, onstart) {
+function say(text, acc, quiet, onend, onstart, fromPlay) {
   if (!("speechSynthesis" in window)) { if (!quiet) toast("当前浏览器不支持语音朗读"); return; }
+  if (!fromPlay && PLAY && PLAY.on) ttsPause();   // 单独点发音时，先把正在进行的通读暂停
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); const v = pickVoice(acc || S.set.voice); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = acc === "uk" ? "en-GB" : "en-US";
   u.rate = S.set.rate; if (onend) u.onend = onend; if (onstart) u.onstart = onstart; u.onerror = () => onend && onend(true);
   speechSynthesis.speak(u); return u;
 }
+/* v1.16 设备朗读也是全局播放：换页继续读；底栏上方的播放条可以暂停、上一句 / 下一句、单句循环、关闭。
+   PLAY = { id, kind: "pr"（听说页）| "rd"（阅读页短篇）| "rdt"（阅读页全文）, src, list: [英文句], g: [全文句序号], i, end, on, loop, title } */
 let PLAY = null;
+function ttsStart(o) {
+  if (PLAY) { PLAY.tok = -1; PLAY = null; }
+  try { speechSynthesis.cancel(); } catch (e) {}
+  if (AUD.el && !AUD.el.paused) AUD.el.pause();
+  PLAY = Object.assign({ on: true, i: 0, end: o.list.length - 1, tok: 0 }, o);
+  markStudy(); ttsStep();
+}
+function ttsStep() {
+  const P = PLAY; if (!P || !P.on) return;
+  if (P.i > P.end) { const fin = P.fin; ttsHL(-1); PLAY = null; ttsIcons(); drawBar(); if (fin) fin(); return; }
+  ttsHL(P.i); ttsIcons(); drawBar();
+  const tok = ++P.tok;
+  say(P.list[P.i], S.set.voice, false, () => { if (PLAY !== P || !P.on || P.tok !== tok) return; if (!P.loop) P.i++; setTimeout(() => { if (PLAY === P && P.on && P.tok === tok) ttsStep(); }, P.loop ? 450 : 120); }, null, true);
+}
+function ttsPause() { const P = PLAY; if (!P) return; P.on = false; P.tok++; try { speechSynthesis.cancel(); } catch (e) {} ttsIcons(); drawBar(); }
+function ttsResume() { const P = PLAY; if (!P) return; if (AUD.el && !AUD.el.paused) AUD.el.pause(); P.on = true; markStudy(); ttsStep(); }
+function ttsJump(i) { const P = PLAY; if (!P) return; P.i = Math.max(0, Math.min(P.end, i)); P.tok++; try { speechSynthesis.cancel(); } catch (e) {} if (P.on) ttsStep(); else { ttsHL(P.i); drawBar(); } }
+/* 高亮只落在「正在读的那篇」上：换到别的文章或别的页面时不乱标 */
+function ttsHL(i, noScroll) {
+  const P = PLAY;
+  $$(".sent.speaking").forEach(x => x.classList.remove("speaking"));
+  if (P && P.kind === "pr") $$(".pl.on").forEach(x => x.classList.remove("on"));
+  if (!P || i < 0) return;
+  if (P.kind === "pr" && VIEW === "practice" && PR_ID === P.id && PR_SRC === P.src) { const b = $$(".pl")[i]; if (b) { b.classList.add("on"); if (!noScroll && AUD.follow !== false) b.scrollIntoView({ block: "nearest" }); } }
+  if ((P.kind === "rd" || P.kind === "rdt") && VIEW === "read" && READ_ID === P.id) {
+    const el = P.kind === "rdt" ? $(`.sent[data-m="t"][data-s="${P.g[i]}"]`) : $(`.sent[data-s="${i}"]:not([data-m])`);
+    if (el) { el.classList.add("speaking"); if (!noScroll) el.scrollIntoView({ block: "center", behavior: S.set.motion ? "smooth" : "auto" }); }
+  }
+}
+function ttsIcons() { const b = $("#pplay"); if (!b) return; const live = PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio; if (live) return; b.innerHTML = PLAY && PLAY.on && PLAY.kind === "pr" && PLAY.id === PR_ID && PLAY.src === PR_SRC ? I.pause : I.play; }
 function playFrom(i) {
   if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio) { playAt(PR_ID, i); return; }
-  const L = prList(); PLAY = { i, on: true };
-  $("#pplay").innerHTML = I.pause; const step = () => {
-    if (!PLAY || !PLAY.on) return; if (PLAY.i >= L.length) { stopSpeak(); S.stats.listen++; save(); checkBadges(); toast("全文播放完毕"); return; }
-    $$(".pl").forEach((b, j) => b.classList.toggle("on", j === PLAY.i)); const cur = $$(".pl")[PLAY.i]; if (cur) cur.scrollIntoView({ block: "nearest" });
-    say(L[PLAY.i], S.set.voice, false, err => { if (!PLAY || !PLAY.on) return; if (err === true && !PLAY.on) return; PLAY.i++; setTimeout(step, 120); });
-  };
-  markStudy(); step();
+  const a = AMAP[PR_ID];
+  ttsStart({ id: PR_ID, kind: "pr", src: PR_SRC, list: prList(), i, title: a ? a.titleZh || a.title : "", fin: () => { S.stats.listen++; save(); checkBadges(); toast("全文播放完毕"); } });
 }
-function stopSpeak(silent) { if (PLAY) PLAY.on = false; PLAY = null; try { speechSynthesis.cancel(); } catch (e) {} const b = $("#pplay"); if (b) b.innerHTML = I.play; }
+function stopSpeak(silent) { if (PLAY) { PLAY.tok = -1; PLAY.on = false; } ttsHL(-1); PLAY = null; try { speechSynthesis.cancel(); } catch (e) {} ttsIcons(); drawBar(); }
 function listenArticle(id) {
   if (VIEW === "read") {
-    const a = AMAP[id]; if (PLAY) { stopSpeak(); return; }
-    if (hasTR(id) && RMOD_VIEW > 0) { const X = TX(id), m = X.mods[RMOD_VIEW - 1]; PLAY = { i: m.gs, on: true }; const step = () => { if (!PLAY || !PLAY.on) return; if (PLAY.i > m.ge) { $$(".sent.speaking").forEach(x => x.classList.remove("speaking")); stopSpeak(); return; } $$(".sent.speaking").forEach(x => x.classList.remove("speaking")); const el = $(`.sent[data-m="t"][data-s="${PLAY.i}"]`); if (el) { el.classList.add("speaking"); el.scrollIntoView({ block: "center", behavior: S.set.motion ? "smooth" : "auto" }); } say(X.flat[PLAY.i].en, S.set.voice, false, () => { if (!PLAY || !PLAY.on) return; PLAY.i++; setTimeout(step, 120); }); }; toast("用设备语音朗读本部分，再点一次停止"); markStudy(); step(); return; }
-    PLAY = { i: 0, on: true }; const step = () => { if (!PLAY || !PLAY.on) return; if (PLAY.i >= a.sents.length) { $$(".sent.speaking").forEach(x => x.classList.remove("speaking")); stopSpeak(); S.stats.listen++; save(); checkBadges(); return; }
-      $$(".sent.speaking").forEach(x => x.classList.remove("speaking")); const el = $(`.sent[data-s="${PLAY.i}"]`); if (el) { el.classList.add("speaking"); el.scrollIntoView({ block: "center", behavior: S.set.motion ? "smooth" : "auto" }); }
-      say(a.sents[PLAY.i].en, S.set.voice, false, () => { if (!PLAY || !PLAY.on) return; PLAY.i++; setTimeout(step, 120); }); };
-    toast("开始通读，再点一次「听」停止"); markStudy(); step(); return;
+    const a = AMAP[id];
+    if (PLAY && PLAY.id === id && (PLAY.kind === "rd" || PLAY.kind === "rdt")) { stopSpeak(); return; }   // 再点一次「听」停止
+    if (hasTR(id) && RMOD_VIEW > 0) { const X = TX(id), m = X.mods[RMOD_VIEW - 1], g = []; for (let k = m.gs; k <= m.ge; k++) g.push(k); ttsStart({ id, kind: "rdt", list: g.map(k => X.flat[k].en), g, title: a.titleZh || a.title }); toast("用设备语音朗读本部分，再点一次停止"); return; }
+    ttsStart({ id, kind: "rd", list: a.sents.map(x => x.en), title: a.titleZh || a.title, fin: () => { S.stats.listen++; save(); checkBadges(); } });
+    toast("开始通读，再点一次「听」停止"); return;
   }
   PR_ID = id; go("practice", "s-listen");
 }
@@ -1347,18 +1374,21 @@ function tick() {
   const pb = $("#abprog"); if (pb && AUD.dur) pb.style.width = (t / AUD.dur * 100).toFixed(2) + "%";
   AUD.raf = requestAnimationFrame(tick);
 }
-function onSentence(g) {
+function onSentence(g, noScroll) {
+  if (PLAY) return;   // 设备朗读进行中时，高亮归它管
   $$(".sent.speaking").forEach(x => x.classList.remove("speaking"));
   $$(".pl.on").forEach(x => x.classList.remove("on"));
   if (g < 0) return;
+  const here = (VIEW === "read" && READ_ID === AUD.aid) || (VIEW === "practice" && PR_ID === AUD.aid && PR_SRC === "t");
+  if (!here) return;   // 在别的页面或别的文章：只播放，不去标别人的句子
   const X = TX(AUD.aid);
   if (VIEW === "read" && READ_ID === AUD.aid && X && AUD.follow) {
     const mi = X.modOf[g] + 1;
     if (RMOD_VIEW !== mi) { setMod(AUD.aid, mi); }
   }
   const el = $(`.sent[data-m="t"][data-s="${g}"]`);
-  if (el) { el.classList.add("speaking"); if (AUD.follow) el.scrollIntoView({ block: "center", behavior: S.set.motion ? "smooth" : "auto" }); }
-  const pl = $(`.pl[data-g="${g}"]`); if (pl) { pl.classList.add("on"); if (AUD.follow) pl.scrollIntoView({ block: "nearest" }); }
+  if (el) { el.classList.add("speaking"); if (AUD.follow && !noScroll) el.scrollIntoView({ block: "center", behavior: S.set.motion ? "smooth" : "auto" }); }
+  const pl = $(`.pl[data-g="${g}"]`); if (pl) { pl.classList.add("on"); if (AUD.follow && !noScroll) pl.scrollIntoView({ block: "nearest" }); }
 }
 async function playAt(aid, g, opts = {}) {
   if (!(await audioLoad(aid))) { toast("这篇还没有导入音频"); return; }
@@ -1369,21 +1399,28 @@ async function playAt(aid, g, opts = {}) {
 }
 function drawBar() {
   let b = $("#abar");
-  const show = AUD.bar && AUD.aid && (VIEW === "read" || VIEW === "practice");
+  /* v1.16：播放条在所有页面常驻（像「音乐」App 的迷你播放器）；点标题回到正在播放的文章 */
+  const tts = !!(PLAY && PLAY.list), show = tts || (AUD.bar && AUD.aid && AMAP[AUD.aid]);
   if (!show) { if (b) b.remove(); document.documentElement.classList.remove("hasabar"); dockMeasure(); return; }
   if (!b) { b = document.createElement("div"); b.id = "abar"; document.body.appendChild(b); }
-  b.className = "abar glass" + (AUD.barx ? " x" : "");
+  b.className = "abar glass" + (AUD.barx ? " x" : "") + (tts ? " tts" : "");
   document.documentElement.classList.add("hasabar");
-  const el = AUD.el, playing = el && !el.paused, a = AMAP[AUD.aid], pct = el && AUD.dur ? (el.currentTime / AUD.dur * 100).toFixed(2) : 0;
-  /* v1.15 迷你播放器：浮在底栏上方；进度条可点按跳转；常用的播放、±5 秒、单句循环在第一行，速度 / 跟随 / 关闭收在展开行 */
+  let playing, pct, title, time, loop, seekL, seekR, rate;
+  if (tts) {
+    const n = PLAY.end + 1; playing = PLAY.on; pct = (PLAY.i / Math.max(1, n) * 100).toFixed(2); title = PLAY.title || "";
+    time = `第 ${PLAY.i + 1}/${n} 句 · 设备朗读`; loop = !!PLAY.loop; seekL = ["上一句", "‹ 句"]; seekR = ["下一句", "句 ›"]; rate = S.set.rate.toFixed(2).replace(/0$/, "") + "×";
+  } else {
+    const el = AUD.el, a = AMAP[AUD.aid]; playing = el && !el.paused; pct = el && AUD.dur ? (el.currentTime / AUD.dur * 100).toFixed(2) : 0; title = a.titleZh;
+    time = `${fmtT(el ? el.currentTime : 0)} / ${fmtT(AUD.dur)}`; loop = AUD.loop != null; seekL = ["后退 5 秒", "−5s"]; seekR = ["前进 5 秒", "+5s"]; rate = AUD.rate + "×";
+  }
   b.innerHTML = `<div class="abprog" data-act="ab-seekto" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i id="abprog" style="width:${pct}%"></i></div>
   <div class="abrow"><button class="abbtn big" data-act="ab-play" aria-label="${playing ? "暂停" : "播放"}">${playing ? I.pause : I.play}</button>
-  <div class="abmeta"><b>${esc(a.titleZh)}</b><span class="num" id="abtime">${fmtT(el ? el.currentTime : 0)} / ${fmtT(AUD.dur)}</span></div>
-  <button class="abbtn" data-act="ab-seek" data-d="-5" aria-label="后退 5 秒">−5s</button><button class="abbtn" data-act="ab-seek" data-d="5" aria-label="前进 5 秒">+5s</button>
-  <button class="abbtn ic ${AUD.loop != null ? "on" : ""}" data-act="ab-loop" aria-label="单句循环" aria-pressed="${AUD.loop != null}" title="单句循环">${I.loop1}</button>
+  <button class="abmeta" data-act="ab-open" aria-label="回到正在播放的文章"><b>${esc(title)}</b><span class="num" id="abtime">${time}</span></button>
+  <button class="abbtn" data-act="ab-seek" data-d="-5" aria-label="${seekL[0]}">${seekL[1]}</button><button class="abbtn" data-act="ab-seek" data-d="5" aria-label="${seekR[0]}">${seekR[1]}</button>
+  <button class="abbtn ic ${loop ? "on" : ""}" data-act="ab-loop" aria-label="单句循环" aria-pressed="${loop}" title="单句循环">${I.loop1}</button>
   <button class="abbtn ic" data-act="ab-more" aria-label="${AUD.barx ? "收起" : "更多播放选项"}" aria-expanded="${!!AUD.barx}">${AUD.barx ? I.down : I.up}</button></div>
-  ${AUD.barx ? `<div class="abrow x2"><button class="abbtn" data-act="ab-rate">速度 ${AUD.rate}×</button><button class="abbtn ${AUD.follow ? "on" : ""}" data-act="ab-follow" aria-pressed="${!!AUD.follow}">${I.follow}跟随高亮</button><button class="abbtn" data-act="ab-close">${I.x}关闭播放条</button></div>` : ""}`;
-  const pp = $("#pplay"); if (pp && VIEW === "practice" && AUD.aid === PR_ID) pp.innerHTML = playing ? I.pause : I.play;
+  ${AUD.barx ? `<div class="abrow x2"><button class="abbtn" data-act="ab-rate">速度 ${rate}</button><button class="abbtn ${AUD.follow ? "on" : ""}" data-act="ab-follow" aria-pressed="${!!AUD.follow}">${I.follow}跟随高亮</button><button class="abbtn" data-act="ab-close">${I.x}关闭播放条</button></div>` : ""}`;
+  const pp = $("#pplay"); if (pp && VIEW === "practice" && !tts && AUD.aid === PR_ID && PR_SRC === "t") pp.innerHTML = playing ? I.pause : I.play;
   dockMeasure();
 }
 function calibrateHere(aid, g) {
@@ -1610,7 +1647,7 @@ function renderChrome() {
   const ttl = mode === "S" ? `<div class="bartitle"><b>${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VIEW === "prefs" ? prefsTitle() : VTITLE[VIEW] || "")}</b>${VIEW === "read" && READ_ID && AMAP[READ_ID] ? `<span class="dot">·</span><span class="secn">${esc(AMAP[READ_ID].title)}</span>` : ""}</div>`
     : `<div class="bartitle"><b>TED 精读</b><span class="dot">·</span><span class="secn">${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VIEW === "prefs" ? prefsTitle() : VTITLE[VIEW] || "")}${VIEW === "read" && READ_ID && AMAP[READ_ID] ? " · " + esc(AMAP[READ_ID].title) : ""}</span></div>`;
   const stat = mode === "L" ? `<div class="stat"><span>${flameSmall()} 连续 <b class="num">${streak()}</b> 天</span><span>XP <b class="num">${S.xp}</b></span><span>金币 <b class="num">${S.coins}</b></span></div>` : "";
-  $("#topbar").innerHTML = left + ttl + stat + tmBtnHTML() + (FULL ? `<button class="iconbtn topdisc ${VIEW === "disc" ? "on" : ""}" data-act="go" data-v="disc" aria-label="发现文章" title="发现文章：按兴趣找高质量长文并导入">${I.find}</button>` : "") + `<button class="iconbtn topmore" data-act="more" aria-label="更多" aria-haspopup="menu" title="更多：手动导入、屏幕大小">${I.more}</button>`;
+  $("#topbar").innerHTML = left + ttl + stat + tmBtnHTML() + (FULL ? `<button class="iconbtn topdisc ${VIEW === "disc" ? "on" : ""}" data-act="go" data-v="disc" aria-label="发现文章" title="发现文章：按兴趣找高质量长文并导入">${I.find}</button>` : "") + `<button class="iconbtn topmore${AMB.on ? " ambon" : ""}" data-act="more" aria-label="更多" aria-haspopup="menu" title="更多：手动导入、年度回顾、单词星空、专注声景、屏幕大小">${I.more}</button>`;
   $("#bottombar").innerHTML = TABS.map(t => `<button class="tb ${tab === t.v ? "on" : ""}" data-act="tab" data-v="${t.v}" aria-label="${t.n}"${tab === t.v ? ' aria-current="page"' : ""}>${I[t.ic]}<span>${t.n}</span>${t.v === "review" && due ? `<i class="tbdot num">${due > 99 ? "99+" : due}</i>` : ""}</button>`).join("");
   dockMeasure();
   const recent = Object.values(VOC).sort((a, b) => b.l - a.l).slice(0, 14);
@@ -1624,8 +1661,15 @@ function moreMenu(btn) {
   if ($(".menu.more")) { closeMenus(); return; }
   closeMenus(); const r = btn.getBoundingClientRect(), cur = document.documentElement.dataset.mode;
   const m = document.createElement("div"); m.className = "menu more";
-  /* v1.15：计时、AI 复习、成就、导出、备份、设置、检查更新都已归入顶栏计时钮 / 复习页 / 「我的」，这里只留它们没有覆盖的 */
+  /* v1.15：计时、AI 复习、成就、导出、备份、设置、检查更新都已归入顶栏计时钮 / 复习页 / 「我的」，这里只留它们没有覆盖的
+     v1.16：新增「探索」——年度回顾、单词星空、专注声景 */
+  const ambNm = (AMB_SC.find(x => x[0] === AMB.scene) || AMB_SC[0])[1], yr = new Date().getFullYear();
   m.innerHTML = `${FULL ? `<button data-act="go" data-v="imp">${I.plus}手动导入<span class="mdesc">文件、粘贴文本、字幕、音频</span></button><div class="msep"></div>` : ""}
+  <div class="mhd">探索</div>
+  <button class="mx" data-act="x-story"><span class="mxt" style="--a:#FF6A88;--b:#7B4DFF">${I.story}</span><span class="mxb"><b>${yr} 年度回顾</b><em>你这一年读了什么、什么时候读</em></span></button>
+  <button class="mx" data-act="x-galaxy"><span class="mxt" style="--a:#1B2A6B;--b:#7FB2FF">${I.galaxy}</span><span class="mxb"><b>单词星空</b><em>学过的每个词都是一颗星</em></span></button>
+  <div class="mxrow"><button class="mx" data-act="x-amb"><span class="mxt" style="--a:#1E3A5F;--b:#58C3B5">${I.rain}</span><span class="mxb"><b>专注声景</b><em>${AMB.on ? "正在播放：" + ambNm : "雨声、壁炉、海浪、林间"}</em></span></button>${AMB.on ? `<button class="mxtog" data-act="amb-toggle" aria-label="暂停声景">${I.pause}</button>` : ""}</div>
+  <div class="msep"></div>
   <div class="mrow"><span>屏幕</span><div class="seg"><button class="${cur === "L" ? "on" : ""}" data-act="setscreen" data-m="L">大屏</button><button class="${cur === "S" ? "on" : ""}" data-act="setscreen" data-m="S">小屏</button></div></div>
   ${PWA && !isStandalone() ? `<div class="msep"></div><button data-act="install">${I.out}安装到桌面</button>` : ""}`;
   document.body.appendChild(m);
@@ -1635,7 +1679,8 @@ function render() {
   applySettings();
   if (VIEW === "read" && (!READ_ID || !AMAP[READ_ID])) { VIEW = "home"; READ_ID = null; }
   renderChrome();
-  const v = $("#view"); stopSpeak(true); if (VIEW !== "read" && VIEW !== "practice" && AUD.el && !AUD.el.paused) AUD.el.pause();
+  /* v1.16：换页不再暂停——原声和设备朗读都是全局播放，只有点新句子、手动暂停或关闭播放条才停 */
+  const v = $("#view");
   if (FULL && ((VIEW === "read" && READ_ID && hasTR(READ_ID)) || (VIEW === "practice" && PR_ID && hasTR(PR_ID))) && (!window.nlp || !DICT)) {
     v.innerHTML = `<div class="empty" style="margin-top:20px">正在载入词典和句法分析组件…</div>`;
     ensureFull().then(() => render()).catch(() => { v.innerHTML = `<div class="empty" style="margin-top:20px">组件加载失败，请检查网络后刷新 App。</div>`; });
@@ -1648,7 +1693,7 @@ function render() {
   v.querySelectorAll(".empty:not(.noill)").forEach((el, i) => { if (!el.querySelector(".eill") && el.textContent.length > 8) el.insertAdjacentHTML("afterbegin", svgEmpty(["book", "cards", "quote"][i % 3])); });
   if (VIEW === "read") afterRead();
   if (VIEW === "practice") afterPractice();
-  if (FULL) drawBar();
+  drawBar(); if (PLAY) ttsHL(PLAY.i, true); else if (AUD.aid && AUD.last >= 0 && VIEW === "practice") onSentence(AUD.last, true);
   if (pendingRoll) showRollModal();
 }
 
@@ -2196,6 +2241,7 @@ function swipeBlocked(t) {
 }
 function swipeHint() { let h = $("#swipehint"); if (!h) { h = document.createElement("div"); h.id = "swipehint"; h.innerHTML = I.back; document.body.appendChild(h); } return h; }
 function swipeLayer() {
+  if (FX) return null;
   if ($(".modal")) return modalLock ? null : { kind: "modal", el: $(".modal") };
   if ($(".sheet")) return { kind: "sheet", el: $(".sheet") };
   return { kind: "page", el: $("#view") };
@@ -2640,6 +2686,7 @@ const TM = { last: 0, input: Date.now(), iv: null, saveAt: 0, act: false, why: "
 function tmS() {
   const t = S.tm || (S.tm = {});
   t.plan = t.plan || { days: 5, mins: 30 }; t.day = t.day || {}; t.pool = t.pool || 0; t.pend = t.pend || []; t.cnt = t.cnt || { c: 0, f: 0, g: 0, w: 0 }; t.paid = t.paid || {}; t.best = t.best || 0; t.tot = t.tot || 0;
+  if (!t.mon) { t.mon = {}; Object.keys(t.day).forEach(k => { const m = k.slice(0, 7); t.mon[m] = (t.mon[m] || 0) + t.day[k]; }); }   // v1.16：按月累计，年度回顾用（按日记录只保留近 400 天）
   return t;
 }
 function wkStart(k) { const d = parseD(k); return addDays(k, -((d.getDay() + 6) % 7)); }
@@ -2666,7 +2713,7 @@ function tmCheckGoals(t) {
 }
 
 function tmPrune(t) {
-  const ks = Object.keys(t.day).sort(); if (ks.length > 150) ks.slice(0, ks.length - 150).forEach(k => delete t.day[k]);
+  const ks = Object.keys(t.day).sort(); if (ks.length > 400) ks.slice(0, ks.length - 400).forEach(k => delete t.day[k]);
   const ps = Object.keys(t.paid); if (ps.length > 120) ps.sort((a, b) => a.slice(1).localeCompare(b.slice(1))).slice(0, ps.length - 120).forEach(k => delete t.paid[k]);
 }
 const mmss = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
@@ -4064,8 +4111,8 @@ function tmWhy(now) {
   if (AUD.el && !AUD.el.paused) return "";               // live audio counts even with the screen off
   if (document.hidden) return "后台";
   const o = LS.get("tmown"); if (o && o.id !== TAB_ID && o.at > TM.input && now - o.at < TM_IDLE * 1000) return TM_OTHER;
-  if (TM_SKIP.has(VIEW)) return "本页不计时";
   if (PLAY && PLAY.on) return "";
+  if (TM_SKIP.has(VIEW)) return "本页不计时";
   if (REC) return "";
   if (now - TM.input > TM_IDLE * 1000) return "无操作";
   return "";
@@ -4073,7 +4120,7 @@ function tmWhy(now) {
 function tmAdd(t, dt, now) {
   if (!t.run) t.run = { s: now, last: now, act: 0, b: 0 };
   const k = todayK();
-  t.run.act += dt; t.run.last = now; t.day[k] = (t.day[k] || 0) + dt; t.tot += dt; t.best = Math.max(t.best, t.run.act);
+  t.run.act += dt; t.run.last = now; t.day[k] = (t.day[k] || 0) + dt; t.tot += dt; t.mon[k.slice(0, 7)] = (t.mon[k.slice(0, 7)] || 0) + dt; t.best = Math.max(t.best, t.run.act);
   if (VIEW === "read" && READ_ID && S.seen && S.seen[READ_ID]) S.seen[READ_ID][3] = (S.seen[READ_ID][3] || 0) + dt;
   while (t.run.act >= (t.run.b + 1) * TM_BLOCK) { t.run.b++; tmPush("c", t.run.b); toast(t.run.b === 1 ? "连续学习满 15 分钟，奖励已可领取" : `连续第 ${t.run.b} 个 15 分钟，专注加成 ×${tmCombo(t.run.b)}`); }
   tmCheckGoals(t);
@@ -5046,10 +5093,10 @@ document.addEventListener("click", e => {
     case "flash": startFlash(); break;
     case "flip": if (e.target.closest("[data-act=say]")) break; FL.flip = !FL.flip; drawFlash(); break;
     case "fl": rateFlash(+ds.r); break;
-    default: if (!act115(act, ds, t, e) && !act18(act, ds, t, e) && !act19(act, ds, t, e)) act20(act, ds, t, e); break;
-    case "pplay": if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio) { if (AUD.el && !AUD.el.paused && AUD.aid === PR_ID) { AUD.el.pause(); t.innerHTML = I.play; } else { playAt(PR_ID, Math.max(0, AUD.aid === PR_ID ? AUD.last : 0)); t.innerHTML = I.pause; } break; } if (PLAY) stopSpeak(); else playFrom(0); break;
+    default: if (!act116(act, ds, t) && !act115(act, ds, t, e) && !act18(act, ds, t, e) && !act19(act, ds, t, e)) act20(act, ds, t, e); break;
+    case "pplay": if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio) { if (AUD.el && !AUD.el.paused && AUD.aid === PR_ID) { AUD.el.pause(); t.innerHTML = I.play; } else { playAt(PR_ID, Math.max(0, AUD.aid === PR_ID ? AUD.last : 0)); t.innerHTML = I.pause; } break; } if (PLAY && PLAY.kind === "pr" && PLAY.id === PR_ID && PLAY.src === PR_SRC) { if (PLAY.on) ttsPause(); else ttsResume(); } else playFrom(0); break;
     case "pstop": stopSpeak(); $$(".pl").forEach(b => b.classList.remove("on")); break;
-    case "pfrom": stopSpeak(); playFrom(+ds.i); break;
+    case "pfrom": if (PLAY && PLAY.kind === "pr" && PLAY.id === PR_ID && PLAY.src === PR_SRC) { PLAY.on = true; ttsJump(+ds.i); } else { stopSpeak(true); playFrom(+ds.i); } break;
     case "acc": S.set.voice = ds.a; save(); $$("[data-act=acc]").forEach(b => b.classList.toggle("on", b.dataset.a === ds.a)); { const n = $("#vname"); if (n) { const v = pickVoice(ds.a); n.textContent = v ? "当前语音：" + v.name + "（" + v.lang + "）" : "设备上没有该口音的语音，将使用默认英语语音"; } } break;
     case "sprev": case "snext": { const n = prList().length; if (SCOPE === "p") { const [x, y] = spRange(); PR_SI = act === "snext" ? Math.min(n - 1, y + 1) : Math.max(0, x - 1); if (act === "sprev") { PR_SI = spRange()[0]; } } else PR_SI = Math.max(0, Math.min(n - 1, PR_SI + (act === "snext" ? 1 : -1))); $("#sidx").textContent = `第 ${PR_SI + 1}/${n} 句`; $("#starget").textContent = speakTarget(); $("#sresult").innerHTML = ""; break; }
     case "sscope": SCOPE = ds.x; $("#scS").classList.toggle("on", SCOPE === "s"); $("#scP").classList.toggle("on", SCOPE === "p"); $("#starget").textContent = speakTarget(); break;
@@ -5094,13 +5141,13 @@ document.addEventListener("click", e => {
     case "segplay": playAt(READ_ID || PR_ID, +ds.g, { seg: true }); break;
     case "loopsent": { const id = READ_ID; playAt(id, +ds.g); AUD.loop = +ds.g; drawBar(); toast("单句循环中，点播放条上的「单句循环」取消"); break; }
     case "calib": calibrateHere(READ_ID, +ds.g); break;
-    case "ab-play": if (AUD.el) { if (AUD.el.paused) AUD.el.play().catch(() => {}); else AUD.el.pause(); } break;
-    case "ab-seek": if (AUD.el) { AUD.el.currentTime = Math.max(0, AUD.el.currentTime + +ds.d); tick(); } break;
-    case "ab-rate": { const R2 = [0.75, 0.85, 1, 1.15, 1.25]; AUD.rate = R2[(R2.indexOf(AUD.rate) + 1) % R2.length]; if (AUD.el) AUD.el.playbackRate = AUD.rate; drawBar(); break; }
-    case "ab-loop": AUD.loop = AUD.loop != null ? null : Math.max(0, AUD.last); drawBar(); break;
+    case "ab-play": if (PLAY) { if (PLAY.on) ttsPause(); else ttsResume(); break; } if (AUD.el) { if (AUD.el.paused) AUD.el.play().catch(() => {}); else AUD.el.pause(); } break;
+    case "ab-seek": if (PLAY) { ttsJump(PLAY.i + (+ds.d > 0 ? 1 : -1)); break; } if (AUD.el) { AUD.el.currentTime = Math.max(0, AUD.el.currentTime + +ds.d); tick(); } break;
+    case "ab-rate": { if (PLAY) { const R3 = [0.7, 0.85, 1, 1.15]; S.set.rate = R3[(R3.findIndex(x => Math.abs(x - S.set.rate) < .01) + 1) % R3.length]; save(); const r = $("#rate"); if (r) { r.value = S.set.rate; $("#ratev").textContent = S.set.rate.toFixed(2); } if (PLAY.on) ttsJump(PLAY.i); else drawBar(); break; } const R2 = [0.75, 0.85, 1, 1.15, 1.25]; AUD.rate = R2[(R2.indexOf(AUD.rate) + 1) % R2.length]; if (AUD.el) AUD.el.playbackRate = AUD.rate; drawBar(); break; }
+    case "ab-loop": if (PLAY) { PLAY.loop = !PLAY.loop; drawBar(); break; } AUD.loop = AUD.loop != null ? null : Math.max(0, AUD.last); drawBar(); break;
     case "ab-follow": AUD.follow = !AUD.follow; drawBar(); break;
-    case "ab-close": if (AUD.el) AUD.el.pause(); AUD.bar = false; AUD.loop = null; drawBar(); break;
-    case "prsrc": PR_SRC = ds.x; PR_SI = 0; stopSpeak(); render(); break;
+    case "ab-close": if (PLAY) { stopSpeak(); break; } if (AUD.el) AUD.el.pause(); AUD.bar = false; AUD.loop = null; drawBar(); break;
+    case "prsrc": PR_SRC = ds.x; PR_SI = 0; render(); break;
     case "reset1": if (!resetArmed) { resetArmed = true; t.textContent = "再点一次确认"; setTimeout(() => { resetArmed = false; if (t.isConnected) t.textContent = "重置"; }, 3000); } else { const set = S.set; S = freshState(); S.set = set; VOC = {}; SEN = {}; AIC = {}; LS.set("voc", VOC); LS.set("sen", SEN); LS.set("ai", AIC); save(); if (Cloud.db) toast("已重置（云端旧单词记录会在下次覆盖）"); resetArmed = false; go("home"); } break;
   }
 });
@@ -5118,7 +5165,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "aiprov") { const p = AI_PRESETS[e.target.value]; $("#aibase").value = p[2]; $("#aimodel").value = p[3]; return; }
   if (e.target.dataset && e.target.dataset.aiq) { const t = e.target.dataset.aiq, v = e.target.value; aiQuickSet(t, v); $$(`select[data-aiq="${t}"]`).forEach(x => { x.value = v; }); if (VIEW === "disc") render(); return; }
   if (e.target.dataset && e.target.dataset.airoute) { const st = aiStore(), t = e.target.dataset.airoute; if (e.target.value) st.route[t] = e.target.value; else delete st.route[t]; LS.set("aiprofs", st); aiReload(); render(); toast("已更新用途分配"); return; }
-  if (e.target.id === "prsel") { PR_ID = e.target.value; PR_SI = 0; PR_SRC = null; stopSpeak(); render(); }
+  if (e.target.id === "prsel") { PR_ID = e.target.value; PR_SI = 0; PR_SRC = null; render(); }
   if (e.target.dataset && e.target.dataset.aud) { const f = e.target.files[0]; const id = e.target.dataset.aud; closeSheet(); if (f) { const c = audioCheck(f); if (!c.ok) { toast(c.msg); return; } if (c.warn) toast(c.warn); importAudio(id, f); } return; } if (e.target.id === "fsr") { S.set.fs = +e.target.value; save(); } });
 document.addEventListener("input", e => { if (e.target.id === "fsr") { S.set.fs = +e.target.value; $("#fsv").textContent = S.set.fs + "px"; applySettings(); } if (e.target.dataset.qi && QZ) QZ.ans[+e.target.dataset.qi] = e.target.value; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeSheet(); closeMenus(); closeModal(); } });
@@ -5522,7 +5569,454 @@ function act115(act, ds, t, e) {
     case "mename": nameEdit(); return true;
     case "namesave": { const v = (($("#nmin2") || {}).value || "").trim().slice(0, 20); S.set.name = v; save(); closeModal(true); render(); toast(v ? "已改名为「" + v + "」" : "已恢复默认名字"); return true; }
     case "ab-more": AUD.barx = !AUD.barx; drawBar(); return true;
-    case "ab-seekto": { const el = AUD.el; if (!el || !AUD.dur) return true; const r = t.getBoundingClientRect(), f = Math.max(0, Math.min(1, ((e.clientX || r.left) - r.left) / r.width)); el.currentTime = f * AUD.dur; if (typeof tick === "function") tick(); return true; }
+    case "ab-open": {
+      if (PLAY) { if (PLAY.kind === "pr") { PR_ID = PLAY.id; PR_SRC = PLAY.src; go("practice", "s-listen"); } else openRead(PLAY.id); return true; }
+      if (AUD.aid) { if (VIEW === "read" && READ_ID === AUD.aid) { onSentence(AUD.last); return true; } PR_ID = AUD.aid; PR_SRC = "t"; go("practice", "s-listen"); setTimeout(() => onSentence(AUD.last), 80); }
+      return true; }
+    case "ab-seekto": { if (PLAY) { const r = t.getBoundingClientRect(), f = Math.max(0, Math.min(.999, ((e.clientX || r.left) - r.left) / r.width)); ttsJump(Math.floor(f * (PLAY.end + 1))); return true; } const el = AUD.el; if (!el || !AUD.dur) return true; const r = t.getBoundingClientRect(), f = Math.max(0, Math.min(1, ((e.clientX || r.left) - r.left) / r.width)); el.currentTime = f * AUD.dur; if (typeof tick === "function") tick(); return true; }
+  }
+  return false;
+}
+
+/* =====================================================================
+   v1.16 「⋯」里的探索：年度回顾 · 单词星空 · 专注声景
+   三个都是全屏沉浸页（#fx），关闭后回到原来的页面；声景关闭页面后仍可继续播放。
+   ===================================================================== */
+Object.assign(I, {
+  story: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="17" rx="3"/><path d="M8.5 3.5v2M12 3.5v2M15.5 3.5v2"/><path d="M9 15l2-3 2 2 2.5-4"/></svg>',
+  galaxy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l1.4 3.6 3.6 1.4-3.6 1.4L12 12.8l-1.4-3.6L7 7.8l3.6-1.4z"/><circle cx="18.2" cy="15.8" r="1.5"/><circle cx="6.5" cy="17.2" r="1.1"/><path d="M7.4 16.6l9.4-.6M12 12.8l5.6 2.4" opacity=".6"/></svg>',
+  rain: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 15.5a4.5 4.5 0 0 1-.6-8.96A5.5 5.5 0 0 1 17 7.6a3.9 3.9 0 0 1 .5 7.9"/><path d="M9 18.5l-1 2M13 18.5l-1 2M17 18.5l-1 2"/></svg>',
+});
+
+let FX = null;
+function fxOpen(kind, html) {
+  fxClose(true); closeMenus(); closeSheet(); closeModal(true);
+  const el = document.createElement("div");
+  el.id = "xpo"; el.className = "fx fx-" + kind; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+  el.innerHTML = html; document.body.appendChild(el);
+  document.documentElement.classList.add("fxopen");
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("in")));
+  FX = { kind, el, off: [] };
+  return el;
+}
+function fxClose(now) {
+  if (!FX) return; const f = FX; FX = null;
+  f.off.forEach(fn => { try { fn(); } catch (e) {} });
+  document.documentElement.classList.remove("fxopen");
+  if (now) f.el.remove(); else { f.el.classList.remove("in"); f.el.classList.add("out"); setTimeout(() => f.el.remove(), 360); }
+  if (f.kind === "amb") ambChip();
+}
+document.addEventListener("keydown", e => { if (!FX) return; if (e.key === "Escape") { e.preventDefault(); fxClose(); } else if (FX.key) FX.key(e); });
+const RM = () => !S.set.motion || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const easeOut = x => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+
+/* ---------------- 1. 年度回顾：像「快拍」一样一页页翻的年度故事 ---------------- */
+const PERSONA = [[5, 9, "晨读者", "城市还没醒，你已经读完一页。"], [9, 12, "上午派", "把头脑最清醒的时候，留给了英语。"], [12, 18, "午后读者", "一杯咖啡，一篇长文。"], [18, 21, "黄昏读者", "下班路上，给一天收个尾。"], [21, 24, "夜读者", "城市睡了，你还在读。"], [0, 5, "深夜旅人", "凌晨的安静，只属于你和文字。"]];
+function yrData() {
+  const now = new Date(), tm = tmS(), day = tm.day || {};
+  let Y = now.getFullYear(); if (now.getMonth() === 0 && now.getDate() < 15 && !Object.keys(day).some(k => k.startsWith(Y + "-"))) Y--;
+  const ys = String(Y), inY = ts => ts && new Date(ts).getFullYear() === Y;
+  const dk = Object.keys(day).filter(k => k.startsWith(ys) && day[k] > 0), month = Array(12).fill(0);
+  dk.forEach(k => { month[+k.slice(5, 7) - 1] += day[k] / 60; });
+  month.forEach((m, i) => { const mo = (tm.mon || {})[ys + "-" + String(i + 1).padStart(2, "0")]; if (mo) month[i] = Math.max(m, mo / 60); });
+  const secs = month.reduce((a, b) => a + b, 0) * 60;
+  const mmax = Math.max(...month), mtop = month.indexOf(mmax);
+  const sd = [...new Set(S.days.filter(d => d.startsWith(ys)).concat(dk))].sort();
+  let best = 0, run = 0, prev = null; sd.forEach(d => { run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; });
+  const words = Object.values(VOC).filter(v => inY(v.t) && lx(v.k)), top = words.slice().sort((a, b) => b.n - a.n || a.t - b.t)[0];
+  const sents = Object.entries(SEN).filter(([, v]) => inY(v.t) && AMAP[v.a]), ts = sents.slice().sort((a, b) => b[1].n - a[1].n || b[1].l - a[1].l)[0];
+  const done = S.done.filter(d => (d.d || "").startsWith(ys) && AMAP[d.a]), seen = seenList("all").filter(x => inY(x.l));
+  const jd = done.filter(d => isUser(d.a)).length, cats = {};
+  done.map(d => d.a).concat(seen.map(x => x.id)).forEach(id => { const c = AMAP[id].cat; if (c && c !== "其他") cats[c] = (cats[c] || 0) + 1; });
+  const topCat = Object.keys(cats).sort((a, b) => cats[b] - cats[a])[0] || "";
+  const hrs = Array(24).fill(0);
+  words.forEach(v => { hrs[new Date(v.t).getHours()]++; if (v.l !== v.t && inY(v.l)) hrs[new Date(v.l).getHours()]++; });
+  sents.forEach(([, v]) => { hrs[new Date(v.t).getHours()]++; }); seen.forEach(x => { hrs[new Date(x.l).getHours()] += 2; });
+  const hn = hrs.reduce((a, b) => a + b, 0); let ph = -1, pv = -1;
+  for (let h = 0; h < 24; h++) { const v = hrs[(h + 23) % 24] + hrs[h] * 2 + hrs[(h + 1) % 24]; if (v > pv) { pv = v; ph = h; } }
+  const per = hn >= 6 ? PERSONA.find(p => ph >= p[0] && ph < p[1]) : null;
+  const covers = (done.length ? done.map(d => d.a).reverse() : seen.map(x => x.id)).filter((v, i, a) => a.indexOf(v) === i).slice(0, 5);
+  const exams = S.exams.filter(e => (e.d || "").startsWith(ys) && !e.prac);
+  const mins = Math.round(secs / 60);
+  return { Y, mins, hours: (secs / 3600).toFixed(secs >= 36000 ? 0 : 1), days: sd.length, best, month, mmax, mtop, words: words.length, top, sents: sents.length, ts, done: done.length, jd, sdn: done.length - jd, seen: seen.length, topCat, hrs, ph, per, covers, exams: exams.length, perfect: exams.filter(e => e.sc === e.tot).length, xp: S.xp, lv: levelOf(S.xp), empty: mins < 3 && !words.length && !done.length && !seen.length };
+}
+function clockSVG(hrs, ph) {
+  const mx = Math.max(1, ...hrs), c = 130; let bars = "";
+  for (let h = 0; h < 24; h++) {
+    const a = (h / 24) * Math.PI * 2 - Math.PI / 2, r0 = 62, r1 = r0 + 8 + 50 * hrs[h] / mx, dh = Math.abs(h - ph) % 24, hot = Math.min(dh, 24 - dh) <= 1;
+    bars += `<line x1="${(c + Math.cos(a) * r0).toFixed(1)}" y1="${(c + Math.sin(a) * r0).toFixed(1)}" x2="${(c + Math.cos(a) * r1).toFixed(1)}" y2="${(c + Math.sin(a) * r1).toFixed(1)}" stroke="${hot ? "#FFD27A" : "rgba(255,255,255,.55)"}" stroke-width="7" stroke-linecap="round" style="--d:${h * 40}ms"/>`;
+  }
+  const lab = [[0, "0 点"], [6, "6"], [12, "12"], [18, "18"]].map(([h, t]) => { const a = (h / 24) * Math.PI * 2 - Math.PI / 2; return `<text x="${(c + Math.cos(a) * 40).toFixed(1)}" y="${(c + Math.sin(a) * 40 + 4).toFixed(1)}" text-anchor="middle">${t}</text>`; }).join("");
+  return `<svg class="clk" viewBox="0 0 260 260" aria-hidden="true"><circle cx="130" cy="130" r="56" fill="rgba(255,255,255,.06)"/>${bars}${lab}</svg>`;
+}
+function storySlides(D) {
+  const L = [];
+  L.push(`<section class="sl s-cover"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="slc"><span class="kick">TED 精读 · 年度回顾</span><h1 class="yr num">${D.Y}</h1><p class="lead">这一年，你和英语的故事</p><span class="hint">轻点右侧继续 · 按住暂停</span></div></section>`);
+  if (D.empty) {
+    L.push(`<section class="sl s-time"><div class="slc"><h2>故事才刚开始</h2><p class="lead">今年的阅读记录还很少。读完一篇、点几个生词，年底这里就会写满你的数字。</p><button class="btn light" data-act="fx-go" data-v="shelf">去书架挑一篇</button></div></section>`);
+    return L;
+  }
+  L.push(`<section class="sl s-time"><div class="slc"><p class="lead">${D.Y} 年，你在英语阅读上花了</p><div class="big"><b class="num" data-count="${D.mins}">0</b><span>分钟</span></div>
+    <p class="sub">约 ${D.hours} 小时 · 学习 ${D.days} 天 · 最长连续 ${D.best} 天</p>
+    <div class="mbars">${D.month.map((m, i) => `<i class="${i === D.mtop && m > 0 ? "top" : ""}" style="--h:${D.mmax ? Math.max(3, m / D.mmax * 100).toFixed(1) : 3}%;--d:${i * 55}ms"><em class="num">${i + 1}</em></i>`).join("")}</div>
+    <p class="snote">${D.mmax > 0 ? `${D.mtop + 1} 月最投入，读了 ${Math.round(D.month[D.mtop])} 分钟` : ""}</p></div></section>`);
+  if (D.covers.length || D.done) L.push(`<section class="sl s-books"><div class="slc"><p class="lead">你读完了</p><div class="big"><b class="num" data-count="${D.done}">0</b><span>篇</span></div>
+    <div class="fan">${D.covers.map((id, i, a) => { const x = AMAP[id], it = ITEMS[id] || {}; return `<span style="--r:${((i - (a.length - 1) / 2) * 9).toFixed(1)}deg;--y:${(Math.abs(i - (a.length - 1) / 2) * 10).toFixed(0)}px;--d:${200 + i * 110}ms">${book({ id, title: x.title, cat: x.cat, st: isUser(id) ? srcType(it) : "ted", kind: isUser(id) ? "jing" : "short" })}</span>`; }).join("")}</div>
+    <p class="sub">精读 ${D.jd} 篇 · 短篇 ${D.sdn} 篇 · 翻开过 ${D.seen} 篇</p>${D.topCat ? `<p class="snote">你最常读的主题是「${esc(D.topCat)}」</p>` : ""}</div></section>`);
+  if (D.top) {
+    const T0 = lx(D.top.k), cloud = Object.values(VOC).filter(v => v !== D.top && lx(v.k)).sort((a, b) => b.n - a.n).slice(0, 22);
+    L.push(`<section class="sl s-words"><div class="cloud" aria-hidden="true">${cloud.map((v, i) => { const h = uHash(v.k); return `<span style="left:${4 + h % 82}%;top:${6 + (h >>> 8) % 84}%;font-size:${12 + Math.min(10, v.n * 2)}px;--d:${(h >>> 4) % 9000}ms;--o:${.18 + ((h >>> 12) % 30) / 100}">${esc(lx(v.k).w)}</span>`; }).join("")}</div>
+    <div class="slc"><p class="lead">你点亮了 <b class="num" data-count="${D.words}">0</b> 个生词，查得最多的是</p><h2 class="word">${esc(T0.w)}</h2><p class="ph">/${esc(T0.ph || "")}/</p><p class="mean">${esc((T0.tr[0] || "").slice(0, 46))}</p><p class="snote">你一共查了它 ${D.top.n} 次${D.top.box >= 5 ? "，现在已经掌握了" : ""}</p></div></section>`);
+  }
+  if (D.per) L.push(`<section class="sl s-rhythm"><div class="slc"><p class="lead">你的阅读时钟</p>${clockSVG(D.hrs, D.ph)}<h2 class="per">${D.per[2]}</h2><p class="sub">${D.per[3]}</p><p class="snote">最常在 ${D.ph} 点前后翻开文章、查单词</p></div></section>`);
+  if (D.ts) { const [, v] = D.ts, s = getS(v.a, v.s, v.m); if (s) L.push(`<section class="sl s-sent"><div class="slc"><p class="lead">今年你拆解了 <b class="num" data-count="${D.sents}">0</b> 个长难句，这一句看得最久</p><blockquote lang="en">${esc(s.en)}</blockquote>${s.zh && !s.zhPara ? `<p class="zh">${esc(s.zh)}</p>` : ""}<p class="snote">出自《${esc(AMAP[v.a].titleZh || AMAP[v.a].title)}》</p></div></section>`); }
+  L.push(`<section class="sl s-sum"><div class="slc"><div class="poster" id="yrposter">${posterHTML(D)}</div><div class="row c"><button class="btn light" data-act="yr-save">${I.dl}保存为图片</button><button class="btn ghostl" data-act="yr-again">再看一遍</button></div></div></section>`);
+  return L;
+}
+function posterHTML(D) {
+  return `<span class="pk">TED 精读 · ${D.Y} 年度回顾</span><h3>${D.per ? D.per[2] : "认真读者"}</h3><div class="pg">
+    <div><b class="num">${D.mins}</b><span>分钟</span></div><div><b class="num">${D.done}</b><span>读完</span></div><div><b class="num">${D.words}</b><span>生词</span></div><div><b class="num">${D.best}</b><span>最长连续</span></div></div>
+    ${D.top ? `<p class="pw">年度单词 <b>${esc(lx(D.top.k).w)}</b></p>` : ""}<p class="pf">Lv.${D.lv.i} ${esc(D.lv.name)} · ${D.xp} XP</p>`;
+}
+async function yrOpen() {
+  if (FULL && !DICT) { toast("正在整理你这一年的数据…"); try { await ensureDict(); } catch (e) {} }
+  const D = yrData(), slides = storySlides(D);
+  const el = fxOpen("story", `<div class="stw"><div class="stbars">${slides.map(() => "<i><b></b></i>").join("")}</div><button class="fxx" data-act="fx-close" aria-label="关闭">${I.x}</button><div class="sts">${slides.join("")}</div></div>`);
+  const secs = $$(".sl", el), bars = $$(".stbars b", el), st = { i: -1, acc: 0, last: 0, paused: false, dur: 6500, D };
+  FX.st = st;
+  const count = sec => $$("[data-count]", sec).forEach(b => { const to = +b.dataset.count, t0 = performance.now(); if (RM()) { b.textContent = to.toLocaleString("en-US"); return; } const f = now => { const p = Math.min(1, (now - t0) / 1300); b.textContent = Math.round(to * easeOut(p)).toLocaleString("en-US"); if (p < 1 && FX && FX.st === st) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  const show = i => {
+    i = Math.max(0, Math.min(secs.length - 1, i)); if (i === st.i) return;
+    st.i = i; st.acc = 0;
+    secs.forEach((s, k) => { s.classList.toggle("on", k === i); s.classList.toggle("past", k < i); s.setAttribute("aria-hidden", k !== i); });
+    $(".stw", el).classList.toggle("light", secs[i].classList.contains("s-sent"));
+    bars.forEach((b, k) => { b.style.width = k < i ? "100%" : "0%"; });
+    count(secs[i]);
+  };
+  st.show = show;
+  const loop = now => {
+    if (!FX || FX.st !== st) return;
+    const dt = Math.min(100, now - (st.last || now)); st.last = now;
+    if (!st.paused && !document.hidden && st.i < secs.length - 1) { st.acc += dt; if (st.acc >= st.dur) show(st.i + 1); }
+    if (bars[st.i]) bars[st.i].style.width = (st.i === secs.length - 1 ? 100 : Math.min(100, st.acc / st.dur * 100)) + "%";
+    st.raf = requestAnimationFrame(loop);
+  };
+  const box = $(".sts", el); let hold = 0, held = false, x0 = 0, y0 = 0;
+  box.addEventListener("pointerdown", e => { if (e.target.closest("button,a")) return; x0 = e.clientX; y0 = e.clientY; held = false; clearTimeout(hold); hold = setTimeout(() => { held = true; st.paused = true; el.classList.add("held"); }, 230); });
+  const up = e => {
+    clearTimeout(hold); el.classList.remove("held");
+    if (e.target.closest && e.target.closest("button,a")) return;
+    if (held) { st.paused = false; held = false; return; }
+    const r = box.getBoundingClientRect(), dx = e.clientX - x0;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.clientY - y0)) { show(st.i + (dx < 0 ? 1 : -1)); return; }
+    if (Math.abs(e.clientY - y0) > 90 && e.clientY > y0) { fxClose(); return; }   // 下滑关闭
+    show(st.i + ((e.clientX - r.left) < r.width * .3 ? -1 : 1));
+  };
+  box.addEventListener("pointerup", up); box.addEventListener("pointercancel", () => { clearTimeout(hold); st.paused = false; el.classList.remove("held"); });
+  FX.key = e => { if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); show(st.i + 1); } if (e.key === "ArrowLeft") show(st.i - 1); };
+  FX.off.push(() => cancelAnimationFrame(st.raf));
+  show(0); st.raf = requestAnimationFrame(loop);
+}
+async function yrSave(btn) {
+  const D = FX && FX.st && FX.st.D; if (!D) return;
+  const W = 1080, H = 1440, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
+  const F = (w, s) => `${w} ${s}px -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+  let gr = g.createLinearGradient(0, 0, W, H); gr.addColorStop(0, "#1B1446"); gr.addColorStop(.55, "#3A1C5C"); gr.addColorStop(1, "#0E3B4A"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  [[220, 260, 420, "rgba(255,120,150,.35)"], [880, 520, 460, "rgba(90,200,220,.30)"], [520, 1180, 520, "rgba(255,190,90,.25)"]].forEach(([x, y, r, col]) => { const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, col); rg.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = rg; g.fillRect(0, 0, W, H); });
+  g.fillStyle = "rgba(255,255,255,.72)"; g.font = F(600, 38); g.fillText("TED 精读 · 年度回顾", 90, 150);
+  g.fillStyle = "#FFFFFF"; g.font = F(800, 210); g.fillText(String(D.Y), 80, 380);
+  g.font = F(700, 72); g.fillText(D.per ? D.per[2] : "认真读者", 90, 500);
+  g.fillStyle = "rgba(255,255,255,.75)"; g.font = F(400, 38); g.fillText(D.per ? D.per[3] : "一年的坚持，都写在这些数字里。", 90, 570);
+  const cells = [[D.mins.toLocaleString("en-US"), "分钟"], [String(D.done), "读完的文章"], [String(D.words), "点亮的生词"], [String(D.best), "最长连续天数"]];
+  cells.forEach(([v, t], i) => {
+    const x = 90 + (i % 2) * 460, y = 660 + Math.floor(i / 2) * 250;
+    g.fillStyle = "rgba(255,255,255,.10)"; g.beginPath(); (g.roundRect ? g.roundRect(x, y, 420, 210, 36) : g.rect(x, y, 420, 210)); g.fill();
+    g.fillStyle = "#FFFFFF"; g.font = F(800, 96); g.fillText(v, x + 40, y + 120); g.fillStyle = "rgba(255,255,255,.7)"; g.font = F(500, 34); g.fillText(t, x + 42, y + 176);
+  });
+  if (D.top) { g.fillStyle = "rgba(255,255,255,.7)"; g.font = F(500, 36); g.fillText("年度单词", 90, 1240); g.fillStyle = "#FFD27A"; g.font = `italic 600 86px ui-serif, "New York", Georgia, serif`; g.fillText(lx(D.top.k).w, 90, 1335); }
+  g.fillStyle = "rgba(255,255,255,.55)"; g.font = F(500, 30); g.fillText(`Lv.${D.lv.i} ${D.lv.name} · ${D.xp} XP`, 90, 1395);
+  const blob = await new Promise(r => c.toBlob(r, "image/png")); if (!blob) { toast("这台设备无法生成图片"); return; }
+  const name = `TED精读-${D.Y}年度回顾.png`, file = new File([blob], name, { type: "image/png" });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); toast("已保存图片");
+}
+
+/* ---------------- 2. 单词星空：每个学过的词是一颗星，同一篇文章的词连成星座 ---------------- */
+const GX_COL = { n: [255, 184, 107], m: [142, 197, 255], ok: [255, 244, 214] };
+function gxSprite(rgb) {
+  const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(.12, `rgba(${rgb},1)`); r.addColorStop(.3, `rgba(${rgb},.35)`); r.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return c;
+}
+async function galaxyOpen() {
+  const el = fxOpen("galaxy", `<canvas class="gxc" aria-label="单词星空，拖动浏览，双指缩放，点星星看单词"></canvas>
+  <div class="gxtop"><div><h2>单词星空</h2><span class="gxsub">正在点亮星星…</span></div><button class="fxx" data-act="fx-close" aria-label="关闭">${I.x}</button></div>
+  <div class="gxfil" role="tablist">${[["all", "全部"], ["due", "待复习"], ["new", "新词"], ["ok", "已掌握"]].map(([k, n]) => `<button data-act="gx-f" data-k="${k}" class="${k === "all" ? "on" : ""}">${n}</button>`).join("")}</div>
+  <div class="gxcard" hidden></div>
+  <div class="gxbot"><div class="gxlg"><span><i style="--c:rgb(${GX_COL.n})"></i>新词</span><span><i style="--c:rgb(${GX_COL.m})"></i>学习中</span><span><i style="--c:rgb(${GX_COL.ok})"></i>已掌握</span><span class="gxhint">拖动浏览 · 双指缩放 · 点星星</span></div><div class="gxcta"></div></div>`);
+  if (FULL && !DICT) { try { await ensureDict(); } catch (e) {} }
+  if (!FX || FX.el !== el) return;
+  const cv = $(".gxc", el), g = cv.getContext("2d"), today = todayK(), due = new Set(dueCards().map(v => v.k));
+  const vs = Object.values(VOC).filter(v => lx(v.k)), groups = {};
+  vs.forEach(v => { const a = v.a && AMAP[v.a] ? v.a : "_x"; (groups[a] = groups[a] || []).push(v); });
+  const placed = [];
+  const G = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length).map((a, gi) => {
+    const ws = groups[a].sort((x, y) => x.t - y.t), sp = 34 + 13 * Math.sqrt(ws.length), ang = gi * 2.39996;
+    let R = 0, cx = 0, cy = 0;   // 星座沿黄金角螺旋向外摆，直到和已摆好的星座互不重叠
+    for (let k = 0; k < 400; k++) { cx = Math.cos(ang) * R; cy = Math.sin(ang) * R * .8; if (placed.every(q => Math.hypot(q[0] - cx, (q[1] - cy) / .8) > q[2] + sp + 46)) break; R += 12; }
+    placed.push([cx, cy, sp]);
+    return { a, cx, cy, sp, name: a === "_x" ? "考试与其他" : (AMAP[a].titleZh || AMAP[a].title), stars: ws.map(v => { const h = uHash(v.k), t = (h % 3600) / 3600 * Math.PI * 2, d = sp * Math.sqrt(((h >>> 12) % 1000) / 1000 * .92 + .08); return { v, L: lx(v.k), x: cx + Math.cos(t) * d, y: cy + Math.sin(t) * d * .85, r: 1.5 + 1.3 * Math.log2(1 + (v.n || 1)), c: (v.box || 0) >= 5 ? "ok" : (v.box || 0) === 0 ? "n" : "m", due: due.has(v.k), ph: (h >>> 5) % 628 / 100, gi }; }) };
+  });
+  const ST = G.flatMap(x => x.stars), rank = ST.slice().sort((a, b) => b.v.n - a.v.n).slice(0, 24);
+  rank.forEach(s => s.top = 1);
+  $(".gxsub", el).textContent = ST.length ? `${ST.length} 颗星 · ${G.length} 个星座${due.size ? " · 今晚 " + due.size + " 颗待复习" : ""}` : "还没有星星";
+  const cta = $(".gxcta", el);
+  cta.innerHTML = !ST.length ? `<p>阅读时点一个生词，它就会成为你的第一颗星。</p><button class="btn light" data-act="fx-go" data-v="shelf">去书架读一篇</button>` : due.size ? `<button class="btn light" data-act="gx-review">复习今晚 ${due.size} 颗待复习的星</button>` : "";
+  const SP = { n: gxSprite(GX_COL.n.join(",")), m: gxSprite(GX_COL.m.join(",")), ok: gxSprite(GX_COL.ok.join(",")) };
+  const BG = Array.from({ length: 240 }, (_, i) => { const h = uHash("bg" + i); return { x: (h % 10000) / 10000, y: ((h >>> 14) % 10000) / 10000, r: .3 + ((h >>> 7) % 10) / 12, p: (h % 628) / 100, d: .02 + ((h >>> 3) % 10) / 120 }; });
+  const st = { cam: { x: 0, y: 0, z: 1 }, tgt: null, f: "all", sel: null, t0: performance.now(), W: 0, H: 0, dpr: 1, vx: 0, vy: 0, shoot: null, nextShoot: performance.now() + 2600 };
+  FX.gx = st;
+  const fit = () => {
+    if (!ST.length) return; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; ST.forEach(s => { x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y); });
+    st.cam.x = (x0 + x1) / 2; st.cam.y = (y0 + y1) / 2 + 20; st.cam.z = Math.max(.35, Math.min(2.2, Math.min(st.W / (x1 - x0 + 70), (st.H - 250) / (y1 - y0 + 90))));
+  };
+  const size = () => { const r = cv.getBoundingClientRect(); st.dpr = Math.min(2, window.devicePixelRatio || 1); st.W = r.width; st.H = r.height; cv.width = Math.round(r.width * st.dpr); cv.height = Math.round(r.height * st.dpr); };
+  size(); fit(); const onRs = () => { size(); }; window.addEventListener("resize", onRs);
+  const sx = x => (x - st.cam.x) * st.cam.z + st.W / 2, sy = y => (y - st.cam.y) * st.cam.z + st.H / 2;
+  const match = s => st.f === "all" || (st.f === "due" ? s.due : st.f === s.c || (st.f === "new" && s.c === "n"));
+  const frame = now => {
+    if (!FX || FX.gx !== st) return;
+    const T = (now - st.t0) / 1000, rm = RM(), intro = rm ? 1 : Math.min(1, (now - st.t0) / 1700);
+    if (st.tgt) { st.cam.x += (st.tgt.x - st.cam.x) * .12; st.cam.y += (st.tgt.y - st.cam.y) * .12; st.cam.z += (st.tgt.z - st.cam.z) * .12; if (Math.abs(st.tgt.x - st.cam.x) < .5 && Math.abs(st.tgt.z - st.cam.z) < .005) st.tgt = null; }
+    else if (!st.drag && (Math.abs(st.vx) > .05 || Math.abs(st.vy) > .05)) { st.cam.x -= st.vx / st.cam.z; st.cam.y -= st.vy / st.cam.z; st.vx *= .92; st.vy *= .92; }
+    g.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+    const bg = g.createLinearGradient(0, 0, st.W * .3, st.H); bg.addColorStop(0, "#03060F"); bg.addColorStop(.55, "#0A1233"); bg.addColorStop(1, "#1C0F33"); g.fillStyle = bg; g.fillRect(0, 0, st.W, st.H);
+    const mw = g.createRadialGradient(st.W * .55 - st.cam.x * .04, st.H * .45 - st.cam.y * .04, 0, st.W * .55, st.H * .45, Math.max(st.W, st.H) * .7); mw.addColorStop(0, "rgba(120,90,200,.16)"); mw.addColorStop(.5, "rgba(60,90,180,.07)"); mw.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = mw; g.fillRect(0, 0, st.W, st.H);
+    BG.forEach(b => { const x = ((b.x * st.W - st.cam.x * b.d * st.cam.z) % st.W + st.W) % st.W, y = ((b.y * st.H - st.cam.y * b.d * st.cam.z) % st.H + st.H) % st.H; g.globalAlpha = rm ? .5 : .25 + .35 * (1 + Math.sin(T * 1.3 + b.p)) / 2; g.fillStyle = "#FFFFFF"; g.beginPath(); g.arc(x, y, b.r, 0, 6.283); g.fill(); });
+    g.globalAlpha = 1;
+    if (!rm && now > st.nextShoot) { st.shoot = { t: now, x: st.W * (.35 + Math.random() * .6), y: st.H * (.05 + Math.random() * .3) }; st.nextShoot = now + 5000 + Math.random() * 7000; }
+    if (st.shoot) { const p = (now - st.shoot.t) / 900; if (p > 1) st.shoot = null; else { const x = st.shoot.x - p * 260, y = st.shoot.y + p * 130, lg = g.createLinearGradient(x, y, x + 90, y - 45); lg.addColorStop(0, `rgba(255,255,255,${.9 * (1 - p)})`); lg.addColorStop(1, "rgba(255,255,255,0)"); g.strokeStyle = lg; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 90, y - 45); g.stroke(); } }
+    const pos = s => { if (intro >= 1) return [sx(s.x), sy(s.y)]; const k = easeOut((intro * 1700 - (s.gi * 40 % 500)) / 1200); return [sx(s.x * k), sy(s.y * k)]; };
+    g.lineWidth = 1;
+    G.forEach(gr => { if (gr.stars.length < 2) return; g.strokeStyle = `rgba(150,180,255,${.16 * intro})`; g.beginPath(); gr.stars.forEach((s, i) => { const [x, y] = pos(s); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); });
+    if (intro >= 1) G.forEach(gr => { if (gr.stars.length < 3 || st.cam.z < .45) return; g.fillStyle = "rgba(200,210,255,.38)"; g.font = `500 ${Math.min(13, 10 + st.cam.z * 1.5)}px -apple-system, "PingFang SC", sans-serif`; g.textAlign = "center"; const t = gr.name.length > 18 ? gr.name.slice(0, 17) + "…" : gr.name; g.fillText(t, sx(gr.cx), sy(gr.cy - gr.sp * .9) - 14); });
+    g.textAlign = "left"; const boxes = [];
+    const fits = (x, y, w) => { const b = [x, y - 11, x + w, y + 4]; if (boxes.some(q => b[0] < q[2] && q[0] < b[2] && b[1] < q[3] && q[1] < b[3])) return false; boxes.push(b); return true; };
+    const order = st.sel ? [st.sel].concat(ST.filter(x => x !== st.sel)) : ST;
+    order.forEach(s => {
+      const [x, y] = pos(s); if (x < -40 || y < -40 || x > st.W + 40 || y > st.H + 40) return;
+      const m = match(s), tw = rm ? 1 : .78 + .22 * Math.sin(T * 1.8 + s.ph), rr = Math.max(1.2, s.r * st.cam.z), sz = rr * 7.5 * (s === st.sel ? 1.5 : 1);
+      g.globalAlpha = (m ? 1 : .12) * tw * Math.min(1, intro * 1.4);
+      g.drawImage(SP[s.c], x - sz / 2, y - sz / 2, sz, sz);
+      if (s.due && m && !rm && st.f === "due") { g.globalAlpha = .55 * (1 - ((T * .6 + s.ph) % 1)); g.strokeStyle = "rgba(255,210,122,1)"; g.lineWidth = 1.2; g.beginPath(); g.arc(x, y, rr * 2 + ((T * .6 + s.ph) % 1) * rr * 4, 0, 6.283); g.stroke(); }
+      if (s === st.sel) { g.globalAlpha = 1; g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 1.4; g.beginPath(); g.arc(x, y, rr * 2.6 + 4, 0, 6.283); g.stroke(); }
+      if (m && intro >= 1 && (s === st.sel || s.top && st.cam.z > .55 || rr > 3.6)) { g.font = `${s === st.sel ? 700 : 500} ${s === st.sel ? 15 : 12}px -apple-system, "SF Pro Text", sans-serif`; const lx0 = x + rr * 1.8 + 4, tw2 = g.measureText(s.L.w).width; const ok2 = fits(lx0, y + 4, tw2); if (s === st.sel || ok2) { g.globalAlpha = s === st.sel ? 1 : .78; g.fillStyle = "#EAF0FF"; g.fillText(s.L.w, lx0, y + 4); } }
+    });
+    g.globalAlpha = 1;
+    st.raf = requestAnimationFrame(frame);
+  };
+  /* 手势：单指拖动、双指缩放、滚轮缩放、轻点选星 */
+  const P = new Map(); let pinch = null, moved = 0, last = null;
+  cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); st.tgt = null; st.vx = st.vy = 0; moved = 0; last = [e.clientX, e.clientY, performance.now()]; st.drag = true; if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: st.cam.z }; } });
+  cv.addEventListener("pointermove", e => {
+    if (!P.has(e.pointerId)) return; const pv = P.get(e.pointerId), dx = e.clientX - pv[0], dy = e.clientY - pv[1]; P.set(e.pointerId, [e.clientX, e.clientY]);
+    if (P.size === 2 && pinch) { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); st.cam.z = Math.max(.3, Math.min(5, pinch.z * d / pinch.d)); moved += 10; return; }
+    moved += Math.abs(dx) + Math.abs(dy); st.cam.x -= dx / st.cam.z; st.cam.y -= dy / st.cam.z;
+    const now = performance.now(); if (last) { const dt = Math.max(8, now - last[2]); st.vx = dx * 16 / dt; st.vy = dy * 16 / dt; } last = [e.clientX, e.clientY, now];
+  });
+  const end = e => {
+    P.delete(e.pointerId); if (P.size < 2) pinch = null; if (P.size) return; st.drag = false;
+    if (moved < 8) { st.vx = st.vy = 0; const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; let best = null, bd = 1e9; ST.forEach(s => { if (!match(s)) return; const d = Math.hypot(sx(s.x) - px, sy(s.y) - py), lim = Math.max(20, s.r * st.cam.z * 3); if (d < lim && d < bd) { bd = d; best = s; } }); gxSelect(best); }
+  };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  cv.addEventListener("wheel", e => { e.preventDefault(); st.tgt = null; st.cam.z = Math.max(.3, Math.min(5, st.cam.z * Math.exp(-e.deltaY * .0015))); }, { passive: false });
+  const gxSelect = s => {
+    st.sel = s; const card = $(".gxcard", el);
+    if (!s) { card.hidden = true; return; }
+    st.tgt = { x: s.x, y: s.y + 40 / Math.max(st.cam.z, 1.6), z: Math.max(st.cam.z, 1.6) };
+    const v = s.v, L2 = s.L, src = v.a && AMAP[v.a] ? AMAP[v.a].titleZh || AMAP[v.a].title : v.src === "exam" ? "考试错题" : "";
+    card.innerHTML = `<button class="gxcx" data-act="gx-x" aria-label="收起">${I.x}</button><div class="gxw"><b lang="en">${esc(L2.w)}</b><span>/${esc(L2.ph || "")}/</span><button class="gxsay" data-act="gx-say" data-k="${esc(v.k)}" aria-label="发音">${I.vol}</button></div>
+      <p>${esc(L2.tr.slice(0, 2).join("；").slice(0, 70))}</p><div class="gxm">${masteryDots(v.box)}<span>查过 ${v.n || 0} 次${src ? " · 《" + esc(src.length > 16 ? src.slice(0, 15) + "…" : src) + "》" : ""}${s.due ? " · 今天待复习" : ""}</span></div>
+      <button class="btn light sm" data-act="gx-open" data-k="${esc(v.k)}">查看完整释义与原句</button>`;
+    card.hidden = false;
+  };
+  st.select = gxSelect;
+  FX.off.push(() => { cancelAnimationFrame(st.raf); window.removeEventListener("resize", onRs); });
+  st.raf = requestAnimationFrame(frame);
+}
+
+/* ---------------- 3. 专注声景：用 Web Audio 实时合成的环境声 + 动态场景，关掉页面也能继续陪你读 ---------------- */
+const AMB_SC = [["rain", "雨夜", "窗外的雨，远处的灯", "#20324A", "#5C7FA8"], ["fire", "壁炉", "木柴噼啪作响", "#3A1606", "#E07A2E"], ["ocean", "海浪", "潮水一呼一吸", "#0B2740", "#4FA3B8"], ["forest", "林间", "风过树梢，鸟在远处", "#0D2418", "#6FAF6B"]];
+const AMB = { ctx: null, master: null, bufs: {}, live: null, scene: "rain", on: false, vol: .7, endAt: 0, t0: 0, fadeT: 0 };
+function ambCtx() {
+  if (!AMB.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; AMB.ctx = new C(); AMB.master = AMB.ctx.createGain(); AMB.master.gain.value = 0; AMB.master.connect(AMB.ctx.destination); }
+  return AMB.ctx;
+}
+function ambNoise(kind) {
+  if (AMB.bufs[kind]) return AMB.bufs[kind];
+  const c = AMB.ctx, n = c.sampleRate * 6, b = c.createBuffer(2, n, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, br = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      if (kind === "white") d[i] = w * .5;
+      else if (kind === "pink") { b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .11; b6 = w * .115926; }
+      else { br = (br + .02 * w) / 1.02; d[i] = br * 3.2; }
+    }
+    const fade = Math.floor(c.sampleRate * .05); for (let i = 0; i < fade; i++) { const k = i / fade; d[i] *= k; d[n - 1 - i] *= k; }   // 循环接缝处淡入淡出
+  }
+  return (AMB.bufs[kind] = b);
+}
+function ambBuild(sc) {
+  const c = AMB.ctx, out = c.createGain(), stops = [], timers = [];
+  out.connect(AMB.master);
+  const loop = (kind, ...chain) => { const s = c.createBufferSource(); s.buffer = ambNoise(kind); s.loop = true; s.loopStart = Math.random() * 2; let n = s; chain.forEach(x => { n.connect(x); n = x; }); n.connect(out); s.start(0, Math.random() * 5); stops.push(() => { try { s.stop(); } catch (e) {} }); return s; };
+  const filt = (type, f, q) => { const x = c.createBiquadFilter(); x.type = type; x.frequency.value = f; if (q) x.Q.value = q; return x; };
+  const gain = v => { const x = c.createGain(); x.gain.value = v; return x; };
+  const pan = v => { if (!c.createStereoPanner) return gain(1); const x = c.createStereoPanner(); x.pan.value = v; return x; };
+  const burst = (dur, type, f, q, amp, p) => { const t = c.currentTime + .01, s = c.createBufferSource(); s.buffer = ambNoise("white"); const bf = filt(type, f, q), gg = c.createGain(), pp = pan(p); gg.gain.setValueAtTime(0, t); gg.gain.linearRampToValueAtTime(amp, t + .002); gg.gain.exponentialRampToValueAtTime(.0005, t + dur); s.connect(bf); bf.connect(gg); gg.connect(pp); pp.connect(out); s.start(t, Math.random() * 5, dur + .05); };
+  const every = (fn, lo, hi) => { const tick = () => { fn(); timers.push(setTimeout(tick, lo + Math.random() * (hi - lo))); }; timers.push(setTimeout(tick, lo)); };
+  if (sc === "rain") {
+    loop("pink", filt("highpass", 380), filt("lowpass", 5200), gain(.85));
+    loop("white", filt("bandpass", 9000, .6), gain(.05));
+    loop("brown", filt("lowpass", 260), gain(.35));
+    every(() => { for (let k = 0; k < 3; k++) if (Math.random() < .7) burst(.02 + Math.random() * .03, "bandpass", 2400 + Math.random() * 4200, 4, .05 + Math.random() * .1, Math.random() * 1.6 - .8); }, 45, 110);
+  } else if (sc === "fire") {
+    loop("brown", filt("lowpass", 420), gain(.9));
+    loop("pink", filt("bandpass", 900, .7), gain(.06));
+    every(() => burst(.006 + Math.random() * .025, "highpass", 1500 + Math.random() * 2500, 0, .08 + Math.random() * .35, Math.random() - .5), 60, 420);
+    every(() => { if (Math.random() < .5) for (let k = 0; k < 2 + Math.random() * 4; k++) setTimeout(() => burst(.004 + Math.random() * .01, "highpass", 2500, 0, .1 + Math.random() * .2, Math.random() - .5), k * (30 + Math.random() * 60)); }, 1800, 5200);
+  } else if (sc === "ocean") {
+    const swell = gain(.15), hiss = gain(0);
+    loop("pink", filt("lowpass", 850), swell); loop("white", filt("highpass", 2600), filt("lowpass", 9000), hiss); loop("brown", filt("lowpass", 160), gain(.25));
+    const wave = () => { const t = c.currentTime, up = 2.6 + Math.random() * 1.6, pk = .75 + Math.random() * .35; [swell, hiss].forEach((gg, i) => { const k = i ? .09 : 1; gg.gain.cancelScheduledValues(t); gg.gain.setValueAtTime(gg.gain.value, t); gg.gain.linearRampToValueAtTime(pk * k, t + up); gg.gain.linearRampToValueAtTime((i ? .005 : .14), t + up + 4.5 + Math.random() * 1.5); }); };
+    wave(); every(wave, 8200, 11500);
+  } else {
+    const bp = filt("bandpass", 520, .55), lfo = c.createOscillator(), lg = gain(260); lfo.frequency.value = .06; lfo.connect(lg); lg.connect(bp.frequency); lfo.start(); stops.push(() => { try { lfo.stop(); } catch (e) {} });
+    loop("pink", bp, gain(1.05)); loop("brown", filt("lowpass", 200), gain(.24));
+    const chirp = () => {
+      const base = 2300 + Math.random() * 1700, n = 2 + Math.floor(Math.random() * 4), p = Math.random() * 1.6 - .8, amp = .02 + Math.random() * .035;
+      for (let k = 0; k < n; k++) { const t = c.currentTime + .02 + k * (.11 + Math.random() * .05), o = c.createOscillator(), gg = c.createGain(), pp = pan(p); o.type = "sine"; o.frequency.setValueAtTime(base * (1 + Math.random() * .1), t); o.frequency.exponentialRampToValueAtTime(base * (1.25 + Math.random() * .4), t + .06); o.frequency.exponentialRampToValueAtTime(base * .9, t + .1); gg.gain.setValueAtTime(0, t); gg.gain.linearRampToValueAtTime(amp, t + .012); gg.gain.exponentialRampToValueAtTime(.0003, t + .11); o.connect(gg); gg.connect(pp); pp.connect(out); o.start(t); o.stop(t + .13); }
+    };
+    every(chirp, 2600, 8000);
+  }
+  return { stop: () => { timers.forEach(clearTimeout); const t = c.currentTime; out.gain.setTargetAtTime(0, t, .25); setTimeout(() => { stops.forEach(f => f()); try { out.disconnect(); } catch (e) {} }, 1200); } };
+}
+function ambPlay(sc) {
+  const c = ambCtx(); if (!c) { toast("这台设备的浏览器不支持实时合成声音"); return; }
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iPhone 静音键打开时也能听到
+  c.resume && c.resume();
+  if (sc) AMB.scene = sc;
+  if (AMB.live) AMB.live.stop();
+  AMB.live = ambBuild(AMB.scene);
+  const t = c.currentTime; AMB.master.gain.cancelScheduledValues(t); AMB.master.gain.setValueAtTime(AMB.master.gain.value, t); AMB.master.gain.linearRampToValueAtTime(AMB.vol, t + 1.6);
+  if (!AMB.on) AMB.t0 = Date.now();
+  AMB.on = true; ambChip(); ambUI();
+}
+function ambStop(soft) {
+  if (!AMB.on) return; AMB.on = false; AMB.endAt = 0;
+  const c = AMB.ctx, t = c.currentTime, live = AMB.live; AMB.live = null;
+  AMB.master.gain.cancelScheduledValues(t); AMB.master.gain.setValueAtTime(AMB.master.gain.value, t); AMB.master.gain.linearRampToValueAtTime(0, t + (soft ? 8 : .6));
+  setTimeout(() => { if (live) live.stop(); if (!AMB.on && c.state === "running") c.suspend && c.suspend(); }, soft ? 8200 : 800);
+  ambChip(); ambUI();
+}
+setInterval(() => { if (AMB.on && AMB.endAt && Date.now() >= AMB.endAt) { ambStop(true); toast("定时结束，声景已渐渐停下"); } if (FX && FX.kind === "amb") ambUI(true); }, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && AMB.on && AMB.ctx && AMB.ctx.state !== "running") AMB.ctx.resume().catch(() => {}); });
+function ambChip() { const b = $("#topbar .topmore"); if (b) b.classList.toggle("ambon", AMB.on); }
+function ambUI(clockOnly) {
+  if (!FX || FX.kind !== "amb") return; const el = FX.el, d = new Date();
+  const ck = $(".ambclock", el); if (ck) ck.textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  const sub = $(".ambsub", el), sc = AMB_SC.find(x => x[0] === AMB.scene), m = AMB.on ? Math.floor((Date.now() - AMB.t0) / 60000) : 0, left = AMB.endAt ? Math.max(0, Math.ceil((AMB.endAt - Date.now()) / 60000)) : 0;
+  if (sub) sub.textContent = AMB.on ? `${sc[1]} · 已陪你 ${m} 分钟${AMB.endAt ? " · " + left + " 分钟后渐停" : ""}` : `${sc[1]} · ${sc[2]}`;
+  if (clockOnly) return;
+  el.dataset.sc = AMB.scene;
+  $$(".ambsc button", el).forEach(b => b.classList.toggle("on", b.dataset.k === AMB.scene));
+  const pb = $(".ambplay", el); if (pb) { pb.innerHTML = AMB.on ? I.pause : I.play; pb.setAttribute("aria-label", AMB.on ? "暂停" : "播放"); }
+  $$(".ambtm button", el).forEach(b => b.classList.toggle("on", +b.dataset.m === (AMB.tm || 0)));
+  const rd = $(".ambread", el); if (rd) rd.disabled = !AMB.on;
+}
+function ambOpen() {
+  const el = fxOpen("amb", `<canvas class="ambc" aria-hidden="true"></canvas><div class="ambshade"></div>
+  <button class="fxx" data-act="fx-close" aria-label="关闭">${I.x}</button>
+  <div class="ambmid"><div class="ambclock num"></div><div class="ambsub"></div></div>
+  <div class="ambpanel"><div class="ambsc">${AMB_SC.map(([k, n, , a, b]) => `<button data-act="amb-sc" data-k="${k}" style="--a:${a};--b:${b}"><i></i><span>${n}</span></button>`).join("")}</div>
+    <div class="ambctl"><button class="ambplay" data-act="amb-toggle"></button><label class="ambvol">${I.vol}<input type="range" min="0" max="1" step="0.01" value="${AMB.vol}" aria-label="音量"></label></div>
+    <div class="ambtm"><span>定时</span>${[0, 15, 30, 60].map(m => `<button data-act="amb-tm" data-m="${m}">${m ? m + " 分钟" : "不定时"}</button>`).join("")}</div>
+    <button class="btn light ambread" data-act="amb-read">边听边读：回到 App，声音继续</button></div>`);
+  $(".ambvol input", el).addEventListener("input", e => { AMB.vol = +e.target.value; if (AMB.ctx && AMB.on) AMB.master.gain.setTargetAtTime(AMB.vol, AMB.ctx.currentTime, .08); });
+  const cv = $(".ambc", el), g = cv.getContext("2d"), st = { W: 0, H: 0, dpr: 1, P: [], sc: null, t0: performance.now(), raf: 0 };
+  const size = () => { const r = cv.getBoundingClientRect(); st.dpr = Math.min(2, devicePixelRatio || 1); st.W = r.width; st.H = r.height; cv.width = r.width * st.dpr; cv.height = r.height * st.dpr; st.sc = null; };
+  size(); window.addEventListener("resize", size);
+  const R = Math.random, seed = sc => {
+    st.sc = sc; const W = st.W, H = st.H;
+    if (sc === "rain") st.P = Array.from({ length: Math.round(W * H / 2600) }, () => ({ x: R() * W * 1.3, y: R() * H, l: 12 + R() * 26, v: 10 + R() * 10, a: .22 + R() * .4 })), st.B = Array.from({ length: 24 }, () => ({ x: R() * W, y: H * (.3 + R() * .5), r: 16 + R() * 54, c: R() < .6 ? "255,190,120" : R() < .5 ? "150,190,255" : "255,130,150", a: .14 + R() * .22, p: R() * 6 })), st.D = Array.from({ length: 34 }, () => ({ x: R() * W, y: R() * H, r: 1.5 + R() * 4.5, v: R() < .15 ? .2 + R() * .6 : 0 }));
+    else if (sc === "fire") st.P = Array.from({ length: 110 }, () => ({ x: W / 2 + (R() - .5) * W * .5, y: H * (.45 + R() * .3), v: .5 + R() * 1.6, s: .7 + R() * 2.4, w: R() * 6, l: R() }));
+    else if (sc === "ocean") st.P = Array.from({ length: 70 }, () => ({ x: R(), y: R(), w: 4 + R() * 26, p: R() * 6 }));
+    else st.P = Array.from({ length: 46 }, () => ({ x: R() * W, y: H * (.2 + R() * .75), p: R() * 6, s: .3 + R() * .8, r: 1.2 + R() * 1.8 })), st.T = Array.from({ length: 26 }, (_, i) => ({ x: (i / 25) * W * 1.1 - W * .05 + (R() - .5) * 30, h: H * (.32 + R() * .42), w: 26 + R() * 46, d: i % 3 }));
+  };
+  const frame = now => {
+    if (!FX || FX.el !== el) return;
+    const sc = AMB.scene, W = st.W, H = st.H, T = (now - st.t0) / 1000, rm = RM(); if (st.sc !== sc) seed(sc);
+    g.setTransform(st.dpr, 0, 0, st.dpr, 0, 0); g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    const grd = (stops) => { const x = g.createLinearGradient(0, 0, 0, H); stops.forEach(([o, c]) => x.addColorStop(o, c)); g.fillStyle = x; g.fillRect(0, 0, W, H); };
+    if (sc === "rain") {
+      grd([[0, "#0B1320"], [.6, "#17253A"], [1, "#2A2A36"]]);
+      st.B.forEach(b => { const rg = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r); rg.addColorStop(0, `rgba(${b.c},${b.a * (.8 + .2 * Math.sin(T * .7 + b.p))})`); rg.addColorStop(1, `rgba(${b.c},0)`); g.fillStyle = rg; g.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2); });
+      g.strokeStyle = "rgba(200,220,245,1)"; g.lineWidth = 1.25; g.lineCap = "round";
+      st.P.forEach(p => { if (!rm) { p.y += p.v; p.x -= p.v * .22; if (p.y > H) { p.y = -p.l; p.x = R() * W * 1.3; } } g.globalAlpha = p.a; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - p.l * .22, p.y + p.l); g.stroke(); });
+      st.D.forEach(d => { if (!rm && d.v) { d.y += d.v; if (d.y > H + 10) { d.y = -10; d.x = R() * W; } } g.globalAlpha = .5; const rg = g.createRadialGradient(d.x - d.r * .3, d.y - d.r * .3, 0, d.x, d.y, d.r); rg.addColorStop(0, "rgba(255,255,255,.55)"); rg.addColorStop(.6, "rgba(180,200,230,.18)"); rg.addColorStop(1, "rgba(180,200,230,0)"); g.fillStyle = rg; g.beginPath(); g.arc(d.x, d.y, d.r, 0, 6.283); g.fill(); });
+    } else if (sc === "fire") {
+      grd([[0, "#0E0604"], [.6, "#24100A"], [1, "#3A1606"]]);
+      const fl = .85 + .15 * Math.sin(T * 9) * Math.sin(T * 5.3 + 1), cx = W / 2, cy = H * .66, rg = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * .62 * fl);
+      rg.addColorStop(0, "rgba(255,170,70,.75)"); rg.addColorStop(.25, "rgba(230,90,30,.35)"); rg.addColorStop(.6, "rgba(120,30,10,.12)"); rg.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = rg; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = "lighter";
+      st.P.forEach(p => { if (!rm) { p.y -= p.v; p.x += Math.sin(T * 2 + p.w) * .5; p.l -= .004; if (p.y < H * .05 || p.l < 0) { p.y = H * (.6 + R() * .12); p.x = W / 2 + (R() - .5) * W * .4; p.l = 1; } } const a = Math.max(0, p.l) * (.6 + .4 * Math.sin(T * 12 + p.w)); const rr = p.s * 3; const eg = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr); eg.addColorStop(0, `rgba(255,220,140,${a})`); eg.addColorStop(.4, `rgba(255,120,40,${a * .6})`); eg.addColorStop(1, "rgba(255,80,20,0)"); g.fillStyle = eg; g.fillRect(p.x - rr, p.y - rr, rr * 2, rr * 2); });
+    } else if (sc === "ocean") {
+      grd([[0, "#071526"], [.45, "#14365A"], [.62, "#2B5677"], [1, "#0A2236"]]);
+      const mx = W * .76, my = H * .11, mg = g.createRadialGradient(mx, my, 0, mx, my, 120); mg.addColorStop(0, "rgba(255,250,230,.95)"); mg.addColorStop(.18, "rgba(255,245,220,.9)"); mg.addColorStop(.22, "rgba(255,240,210,.25)"); mg.addColorStop(1, "rgba(255,240,210,0)"); g.fillStyle = mg; g.fillRect(mx - 120, my - 120, 240, 240);
+      const hz = H * .44;
+      for (let k = 0; k < 6; k++) {
+        const base = hz + k * (H * .09), amp = 4 + k * 3.5, sp = (rm ? 0 : T) * (.35 + k * .12), col = 20 + k * 6;
+        g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, base + Math.sin(x * .012 + sp + k) * amp + Math.sin(x * .031 - sp * 1.6) * amp * .4); g.lineTo(W, H); g.closePath();
+        g.fillStyle = `rgba(${col},${50 + k * 12},${85 + k * 10},${.55 + k * .07})`; g.fill();
+      }
+      g.globalCompositeOperation = "lighter";
+      st.P.forEach(p => { const y = hz + p.y * H * .45, w = p.w * (1 - p.y * .4), a = (.2 + .5 * Math.max(0, Math.sin((rm ? 0 : T) * 1.4 + p.p))) * (1 - p.y); g.fillStyle = `rgba(255,245,220,${a})`; g.fillRect(mx - w / 2 + Math.sin(p.p + T * .8) * 14 * p.y, y, w, 1.6); });
+    } else {
+      grd([[0, "#06110C"], [.5, "#10261B"], [1, "#1B3A28"]]);
+      g.globalCompositeOperation = "lighter";
+      for (let k = 0; k < 4; k++) { const x = W * (.15 + k * .22) + Math.sin(T * .15 + k) * 30; const lg = g.createLinearGradient(x, 0, x + 120, H * .8); lg.addColorStop(0, "rgba(200,240,190,.07)"); lg.addColorStop(1, "rgba(200,240,190,0)"); g.fillStyle = lg; g.beginPath(); g.moveTo(x - 20, 0); g.lineTo(x + 40, 0); g.lineTo(x + 200, H * .85); g.lineTo(x + 60, H * .85); g.closePath(); g.fill(); }
+      g.globalCompositeOperation = "source-over";
+      st.T.forEach(t => { g.fillStyle = ["#08160F", "#0B1D14", "#0E2418"][t.d]; g.beginPath(); g.moveTo(t.x, H - t.h); g.lineTo(t.x - t.w / 2, H); g.lineTo(t.x + t.w / 2, H); g.closePath(); g.fill(); g.beginPath(); g.moveTo(t.x, H - t.h * .78 - 40); g.lineTo(t.x - t.w * .38, H - t.h * .35); g.lineTo(t.x + t.w * .38, H - t.h * .35); g.closePath(); g.fill(); });
+      g.globalCompositeOperation = "lighter";
+      st.P.forEach(p => { if (!rm) { p.x += Math.sin(T * p.s + p.p) * .6; p.y += Math.cos(T * p.s * .8 + p.p * 2) * .4; } const a = .35 + .65 * Math.max(0, Math.sin(T * (1 + p.s) + p.p)), rr = p.r * 6, fg = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr); fg.addColorStop(0, `rgba(230,255,150,${a})`); fg.addColorStop(.3, `rgba(190,240,110,${a * .4})`); fg.addColorStop(1, "rgba(150,220,90,0)"); g.fillStyle = fg; g.fillRect(p.x - rr, p.y - rr, rr * 2, rr * 2); });
+    }
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    st.raf = requestAnimationFrame(frame);
+  };
+  FX.off.push(() => { cancelAnimationFrame(st.raf); window.removeEventListener("resize", size); });
+  st.raf = requestAnimationFrame(frame); ambUI();
+}
+
+/* ---------- v1.16 点击动作 ---------- */
+function act116(act, ds, t) {
+  switch (act) {
+    case "fx-close": fxClose(); return true;
+    case "fx-go": fxClose(); go(ds.v); return true;
+    case "x-story": closeMenus(); yrOpen(); return true;
+    case "x-galaxy": closeMenus(); galaxyOpen(); return true;
+    case "x-amb": closeMenus(); ambOpen(); return true;
+    case "yr-save": yrSave(t); return true;
+    case "yr-again": if (FX && FX.st) FX.st.show(0); return true;
+    case "gx-f": if (FX && FX.gx) { FX.gx.f = ds.k; $$(".gxfil button", FX.el).forEach(b => b.classList.toggle("on", b === t)); if (FX.gx.sel && FX.gx.f !== "all") FX.gx.select(null); } return true;
+    case "gx-x": if (FX && FX.gx) FX.gx.select(null); return true;
+    case "gx-say": { const L2 = lx(ds.k); if (L2) say(L2.w); return true; }
+    case "gx-open": fxClose(true); go("review"); setTimeout(() => openWordFromMem(ds.k), 120); return true;
+    case "gx-review": fxClose(true); REVIEW_TAB = "mem"; go("review"); setTimeout(startFlash, 80); return true;
+    case "amb-sc": if (AMB.on) ambPlay(ds.k); else { AMB.scene = ds.k; ambUI(); } return true;
+    case "amb-toggle": if (AMB.on) ambStop(); else ambPlay(); if (!FX) { closeMenus(); } return true;
+    case "amb-tm": AMB.tm = +ds.m; AMB.endAt = AMB.tm ? Date.now() + AMB.tm * 60000 : 0; ambUI(); if (AMB.tm) toast(AMB.tm + " 分钟后声音会慢慢停下"); return true;
+    case "amb-read": fxClose(); toast("声景继续播放；在「⋯」里可以暂停或换场景"); return true;
   }
   return false;
 }
