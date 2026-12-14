@@ -220,7 +220,7 @@ function makeRouter() {
 
 function aiErr(e) {
   if (!PWA) return e && e.code === "not_granted" ? "未授权 AI 功能，可在页面权限中开启。" : "暂时无法生成，请稍后再试。";
-  return "AI 调用失败：" + ((e && e.message) || "未知错误") + "。请到「设置 → AI 模型」检查。";
+  return "AI 调用失败：" + ((e && e.message) || "未知错误") + "。请到「我的 → AI 模型与 API 接口」检查。";
 }
 
 /* ---------- backup / sync between devices ---------- */
@@ -339,7 +339,7 @@ function meOpen() {
   modal(`<div class="mepop"><div class="mehead">${av}<div><b>${esc(nm)}</b><span>Lv.${lv.i} ${esc(lv.name)} · ${S.xp} XP · 金币 ${S.coins} · 连续 ${st} 天</span></div></div>
   <div class="mesec"><b>主题配色</b><span class="muted">选中立即生效，白天、夜晚各有适合的配色</span></div>
   ${skinGrid()}
-  <div class="meacts"><button class="btn ghost sm" data-act="go" data-v="prefs">设置</button><button class="btn ghost sm" data-act="go" data-v="prefs" data-a="s-ai">AI 模型</button><button class="btn ghost sm" data-act="go" data-v="reward">成就奖励</button></div></div>`);
+  <div class="meacts"><button class="btn ghost sm" data-act="tab" data-v="me">${I.user}打开「我的」</button><button class="btn ghost sm" data-act="coverpick">${I.lib}书架封面</button></div></div>`);
 }
 let THEME_META = null;
 function applyThemeColor() {
@@ -690,20 +690,6 @@ function ultimate() {
 }
 
 /* ---------- views: exam ---------- */
-function vExam() {
-  const wd = Math.max(0, weekDay());
-  const hist = S.exams.slice().reverse().slice(0, 30);
-  const finalOpen = jingDone().length >= 20;
-  return `<div class="sechead"><h2>考试</h2></div>
-  <div class="grid2">
-    <div class="panel" id="s-week"><h3>本周考试</h3><p class="muted" style="font-size:13px">每周两次，每次约 10 题。题目来自你点学过的单词、分析过的句子，以及本周与近期文章内容。第 1 次在本周第 3 天开放，第 2 次在第 6 天开放。</p><div class="row">${examBtn(1, examTaken(1), wd)}${examBtn(2, examTaken(2), wd)}</div></div>
-    <div class="panel" id="s-prac"><h3>随时练习</h3><p class="muted" style="font-size:13px">不限次数，题型与考试相同，只给少量经验，适合考前热身。</p><button class="btn ghost" data-act="exam" data-n="prac">开始练习</button></div>
-    <div class="panel" id="s-final"><h3>终极考试</h3><p class="muted" style="font-size:13px">完成 20 篇精读后开放，20 题覆盖精读与短篇，80% 及格。通过可获得终极奖励与结业证书。</p>
-      ${S.final && S.final.pass ? `<div class="row"><span class="tag g">已通过 ${S.final.sc}/${S.final.tot}</span><button class="btn sm gold" data-act="cert">下载证书</button></div>` : `<div class="bar gold"><i style="width:${Math.min(100, jingDone().length * 5)}%"></i></div><div class="row" style="margin-top:8px"><button class="btn gold" data-act="exam" data-n="final" ${finalOpen ? "" : "disabled"}>${finalOpen ? "开始终极考试" : "精读已完成 " + jingDone().length + "/20"}</button></div>`}</div>
-  </div>
-  <div class="sec" id="s-hist"><div class="sechead"><h2>成绩记录</h2></div>
-  ${hist.length ? `<div class="panel tblwrap"><table class="tbl"><tr><th>日期</th><th>类型</th><th>得分</th></tr>${hist.map(e => `<tr><td class="num">${e.d}</td><td>${e.prac ? "练习" : e.n === 9 ? "终极考试" : "第 " + e.n + " 次周考"}</td><td class="num">${e.sc}/${e.tot}</td></tr>`).join("")}</table></div>` : '<div class="empty">还没有考试记录</div>'}</div>`;
-}
 
 /* ---------- views: memory ---------- */
 function dueCards() { const t = todayK(); return Object.values(VOC).filter(v => lx(v.k) && (!v.due || v.due <= t)); }
@@ -720,33 +706,6 @@ let FL = null;
 /* ---------- views: practice (listening & speaking) ---------- */
 let PR_ID = null, PR_SI = 0, PR_SRC = null;
 function prList() { if (PR_SRC === "t" && hasTR(PR_ID)) return TX(PR_ID).flat.map(f => f.en); return AMAP[PR_ID].sents.map(s => s.en); }
-function vPractice() {
-  if (!PR_ID || !AMAP[PR_ID]) PR_ID = S.cur.art && AMAP[S.cur.art] ? S.cur.art : ARTS[0].id;
-  if (PR_SRC == null || (PR_SRC === "t" && !hasTR(PR_ID)) || isUser(PR_ID)) PR_SRC = hasTR(PR_ID) ? "t" : "i";
-  const a = AMAP[PR_ID], L = prList(), T = PR_SRC === "t" ? TR[PR_ID] : null, live = !!(T && T.audio);
-  if (PR_SI >= L.length) PR_SI = 0;
-  const X = T ? TX(PR_ID) : null;
-  return `<div class="sechead"><h2>听说练习</h2><select id="prsel" data-act="prsel" style="max-width:60%;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 8px">${Object.keys(ITEMS).length ? `<optgroup label="精读学习">${Object.values(ITEMS).sort((x, y) => y.at - x.at).map(x => `<option value="${x.id}" ${x.id === PR_ID ? "selected" : ""}>${esc(x.title)}${TR[x.id] && TR[x.id].audio ? " · 原声" : ""}</option>`).join("")}</optgroup>` : ""}<optgroup label="短篇学习">${ARTS.map(x => `<option value="${x.id}" ${x.id === PR_ID ? "selected" : ""}>${esc(x.titleZh)}</option>`).join("")}</optgroup></select></div>
-  ${isUser(PR_ID) ? "" : hasTR(PR_ID) ? `<div class="seg" style="margin-bottom:10px"><button data-act="prsrc" data-x="t" class="${PR_SRC === "t" ? "on" : ""}">演讲全文</button><button data-act="prsrc" data-x="i" class="${PR_SRC === "i" ? "on" : ""}">导读短文</button></div>` : FULL ? `<div class="fullcta" style="margin-bottom:10px"><div class="muted" style="font-size:13px">导入这场演讲的全文和现场音频后，这里可以逐句跟听现场原声。</div><button class="btn sm" data-act="import" data-id="${PR_ID}">导入全文</button></div>` : ""}
-  <div class="grid2">
-  <div class="panel player" id="s-listen"><h3>听力通读${live ? "（现场原声）" : ""}</h3>
-    ${live ? `<div class="pctrl"><button class="pbig" data-act="pplay" id="pplay" title="播放/暂停">${AUD.el && !AUD.el.paused && AUD.aid === PR_ID ? I.pause : I.play}</button><span class="muted" style="font-size:12.5px">播放条在屏幕底部：可变速、单句循环、前后跳 5 秒</span></div>` :
-    `<div class="pctrl"><button class="pbig" data-act="pplay" id="pplay" title="播放/暂停">${I.play}</button><button class="iconbtn" data-act="pstop" title="停止">${I.stop}</button>
-      <div class="seg"><button data-act="acc" data-a="us" class="${S.set.voice === "us" ? "on" : ""}">美式</button><button data-act="acc" data-a="uk" class="${S.set.voice === "uk" ? "on" : ""}">英式</button></div>
-      <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:6px">语速 <input type="range" id="rate" min="0.6" max="1.3" step="0.05" value="${S.set.rate}" style="width:100px"> <span class="num" id="ratev">${S.set.rate.toFixed(2)}</span></label></div>
-    <div class="faint" style="font-size:12px" id="vname"></div>`}
-    ${T && !live ? `<div class="note" style="margin:0">还没有导入现场音频，现在用设备语音朗读。<button class="linkbtn" data-act="audiopanel">导入现场原声</button></div>` : ""}
-    <div class="plist" id="plist">${L.map((s, i) => `${X && X.pStart.includes(i) && T.paras[X.flat[i].p].t != null ? `<div class="plstamp num">${fmtT(T.paras[X.flat[i].p].t)}</div>` : ""}<button class="pl" data-act="pfrom" data-i="${i}" data-g="${i}">${esc(s)}</button>`).join("")}</div>
-    <div class="faint" style="font-size:11.5px">点击任意句子从该句开始播放。${live ? "高亮跟随原声；对不上时可在阅读页双击句子校准。" : "朗读使用设备内置语音，不同设备音色不同。"}</div>
-  </div>
-  <div class="panel player" id="s-speak"><h3>口语跟读</h3>
-    <div class="row"><button class="btn sm ghost" data-act="sprev">上一句</button><span class="muted num" id="sidx">第 ${PR_SI + 1}/${L.length} 句</span><button class="btn sm ghost" data-act="snext">下一句</button><div class="seg"><button data-act="sscope" data-x="s" class="${SCOPE === "s" ? "on" : ""}" id="scS">单句</button><button data-act="sscope" data-x="p" class="${SCOPE === "p" ? "on" : ""}" id="scP">整段</button></div></div>
-    <div class="ex"><div class="en" id="starget" style="font-size:16px"></div></div>
-    <div class="row"><button class="btn ghost" data-act="sorig">${I.vol}${live ? "听现场原声" : "听原声"}</button><button class="btn" data-act="srec" id="srec">${I.mic}开始录音</button><label class="btn ghost sm" style="position:relative;overflow:hidden">上传录音<input type="file" accept="audio/*" capture id="supload" style="position:absolute;inset:0;opacity:0"></label></div>
-    <canvas class="wave" id="wave" width="600" height="56"></canvas>
-    <div id="sresult"></div>
-  </div>${FULL || !isUser(PR_ID) ? dictPanel() : ""}</div>`;
-}
 let SCOPE = "s";
 function spRange() {
   const L = prList();
@@ -888,20 +847,24 @@ async function exportCert() {
 
 /* ---------- settings ---------- */
 function vPrefs() {
-  return `<div class="sechead"><h2>设置</h2></div>
-  <div class="panel set">
-   <div class="setrow"><div class="l"><b>正文字号</b><span>阅读区英文与中文字号</span></div><div class="row"><input type="range" id="fsr" min="14" max="26" step="1" value="${S.set.fs}"><span class="num" id="fsv">${S.set.fs}px</span></div></div>
-   <div class="setrow col"><div class="l"><b>主题配色</b><span>白天、傍晚、夜晚各有适合的配色；也可以点左上角头像快速切换</span></div>${skinGrid()}</div>
-   <div class="setrow"><div class="l"><b>英文正文字体</b><span>默认系统字体（iPhone 上为苹方 / San Francisco，Windows 上为微软雅黑）；Literata 为专为长文阅读设计的衬线体</span></div><div class="seg"><button class="${S.set.font === "yahei" ? "on" : ""}" data-act="font" data-k="yahei">系统字体</button><button class="${S.set.font === "serif" ? "on" : ""}" data-act="font" data-k="serif" style="font-family:var(--serif)">Literata</button></div></div>
-   <div class="setrow"><div class="l"><b>发音</b><span>查词与通读默认口音</span></div><div class="seg"><button class="${S.set.voice === "us" ? "on" : ""}" data-act="acc" data-a="us">美式</button><button class="${S.set.voice === "uk" ? "on" : ""}" data-act="acc" data-a="uk">英式</button></div></div>
-   <div class="setrow"><div class="l"><b>动效</b><span>奖励彩带、火焰与卡片流光</span></div><button class="switch ${S.set.motion ? "on" : ""}" data-act="motion" aria-label="动效开关"></button></div>
-   <div class="setrow"><div class="l"><b>你的名字</b><span>显示在结业证书上</span></div><input type="text" id="nmin" class="txt" maxlength="20" placeholder="${esc(Cloud.name || "学习者")}" value="${esc(S.set.name || "")}"></div>
-   <div class="setrow"><div class="l"><b>数据存储</b><span>${PWA ? "保存在本设备，断网也能用（已用约 " + Math.min(100, Math.round(lsUsage() / 50000)) + "% 本地空间）。手机和电脑之间用下方「备份 / 导入」互传" : Cloud.db ? "已登录，学习记录云端保存，手机和电脑打开同一链接即可同步" : "保存在本机浏览器；清除浏览器数据会丢失进度"}</span></div></div>
-   <div class="setrow" id="s-backup"><div class="l"><b>备份与迁移</b><span>导出一个 .json 文件，在另一台设备${PWA ? "或 Claude 网页版" : "或 App 版"}里导入，进度会自动合并${PWA ? "。存储快满时，删除不再学的精读（连同原文）最能腾出空间" : ""}</span></div><div class="row"><button class="btn sm ghost" data-act="bkout">导出备份</button><label class="btn sm" style="position:relative;overflow:hidden">导入备份<input type="file" id="bkfile" accept=".json,application/json" style="position:absolute;inset:0;opacity:0"></label></div></div>
-   <div class="setrow"><div class="l"><b>本周起始日</b><span>${S.cur.weekStart}（第一次打开的那天起算，每 7 天一周）</span></div></div>
-${tmPrefs()}${PWA ? aiPrefs() : ""}${aiProfPrefs()}${PWA ? appPrefs() : ""}
-   <div class="setrow"><div class="l"><b>重置全部进度</b><span>清空单词、句子、奖励与考试记录</span></div><button class="btn sm warn" data-act="reset1">重置</button></div>
-  </div>`;
+  /* v1.15：从「我的」进来按分区显示（外观与阅读 / AI 模型 / AI 学习档案 / 数据与备份 / 关于），「全部设置」显示所有项 */
+  const sec = PREFS_SEC || "all", on = k => sec === "all" || sec === k;
+  const R = {
+    fs: `<div class="setrow"><div class="l"><b>正文字号</b><span>阅读区英文与中文字号</span></div><div class="row"><input type="range" id="fsr" min="14" max="26" step="1" value="${S.set.fs}"><span class="num" id="fsv">${S.set.fs}px</span></div></div>`,
+    skin: `<div class="setrow col"><div class="l"><b>主题配色</b><span>白天、傍晚、夜晚各有适合的配色；也可以点左上角头像快速切换</span></div>${skinGrid()}</div>`,
+    cover: `<div class="setrow"><div class="l"><b>书架封面</b><span>${esc((COVERS.find(x => x[0] === (S.set.cover || "auto")) || COVERS[0])[1])} · 每本书的颜色和图案由书名决定</span></div><button class="btn sm ghost" data-act="coverpick">${I.lib}选择版式</button></div>`,
+    font: `<div class="setrow"><div class="l"><b>英文正文字体</b><span>默认系统字体（iPhone 上为苹方 / San Francisco，Windows 上为微软雅黑）；Literata 为专为长文阅读设计的衬线体</span></div><div class="seg"><button class="${S.set.font === "yahei" ? "on" : ""}" data-act="font" data-k="yahei">系统字体</button><button class="${S.set.font === "serif" ? "on" : ""}" data-act="font" data-k="serif" style="font-family:var(--serif)">Literata</button></div></div>`,
+    voice: `<div class="setrow"><div class="l"><b>发音</b><span>查词与通读默认口音</span></div><div class="seg"><button class="${S.set.voice === "us" ? "on" : ""}" data-act="acc" data-a="us">美式</button><button class="${S.set.voice === "uk" ? "on" : ""}" data-act="acc" data-a="uk">英式</button></div></div>`,
+    motion: `<div class="setrow"><div class="l"><b>动效</b><span>奖励彩带、火焰与卡片流光</span></div><button class="switch ${S.set.motion ? "on" : ""}" data-act="motion" aria-label="动效开关"></button></div>`,
+    name: `<div class="setrow"><div class="l"><b>你的名字</b><span>显示在结业证书上</span></div><input type="text" id="nmin" class="txt" maxlength="20" placeholder="${esc(Cloud.name || "学习者")}" value="${esc(S.set.name || "")}"></div>`,
+    store: `<div class="setrow"><div class="l"><b>数据存储</b><span>${PWA ? "保存在本设备，断网也能用（已用约 " + Math.min(100, Math.round(lsUsage() / 50000)) + "% 本地空间）。手机和电脑之间用下方「备份 / 导入」互传" : Cloud.db ? "已登录，学习记录云端保存，手机和电脑打开同一链接即可同步" : "保存在本机浏览器；清除浏览器数据会丢失进度"}</span></div></div>`,
+    backup: `<div class="setrow" id="s-backup"><div class="l"><b>备份与迁移</b><span>导出一个 .json 文件，在另一台设备${PWA ? "或 Claude 网页版" : "或 App 版"}里导入，进度会自动合并${PWA ? "。存储快满时，删除不再学的精读（连同原文）最能腾出空间" : ""}</span></div><div class="row"><button class="btn sm ghost" data-act="bkout">导出备份</button><label class="btn sm" style="position:relative;overflow:hidden">导入备份<input type="file" id="bkfile" accept=".json,application/json" style="position:absolute;inset:0;opacity:0"></label></div></div>`,
+    week: `<div class="setrow"><div class="l"><b>本周起始日</b><span>${S.cur.weekStart}（第一次打开的那天起算，每 7 天一周）</span></div></div>`,
+    reset: `<div class="setrow"><div class="l"><b>重置全部进度</b><span>清空单词、句子、奖励与考试记录</span></div><button class="btn sm warn" data-act="reset1">重置</button></div>`
+  };
+  const body = [on("read") ? R.fs + R.skin + R.cover + R.font + R.voice + R.motion : "", sec === "all" ? R.name : "", on("data") ? R.store + R.backup + R.week : "", sec === "all" ? tmPrefs() : "", on("ai") && PWA ? aiPrefs() : "", on("aiprof") ? aiProfPrefs() : "", (on("app") || sec === "data") && PWA ? appPrefs() : "", on("data") ? R.reset : ""].join("");
+  return `<div class="sechead"><h2>${prefsTitle()}</h2>${sec !== "all" ? `<button class="linkbtn" data-act="go" data-v="prefs" data-sec="all">全部设置</button>` : ""}</div>
+  <div class="panel set">${body}</div>`;
 }
 
 
@@ -1407,18 +1370,21 @@ async function playAt(aid, g, opts = {}) {
 function drawBar() {
   let b = $("#abar");
   const show = AUD.bar && AUD.aid && (VIEW === "read" || VIEW === "practice");
-  if (!show) { if (b) b.remove(); document.documentElement.classList.remove("hasabar"); return; }
-  if (!b) { b = document.createElement("div"); b.id = "abar"; b.className = "abar"; document.body.appendChild(b); }
+  if (!show) { if (b) b.remove(); document.documentElement.classList.remove("hasabar"); dockMeasure(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "abar"; document.body.appendChild(b); }
+  b.className = "abar glass" + (AUD.barx ? " x" : "");
   document.documentElement.classList.add("hasabar");
-  const el = AUD.el, playing = el && !el.paused, a = AMAP[AUD.aid];
-  b.innerHTML = `<div class="abprog"><i id="abprog" style="width:${el && AUD.dur ? (el.currentTime / AUD.dur * 100).toFixed(2) : 0}%"></i></div>
-  <div class="abrow"><button class="abbtn big" data-act="ab-play" aria-label="播放/暂停">${playing ? I.pause : I.play}</button>
-  <button class="abbtn" data-act="ab-seek" data-d="-5" aria-label="后退 5 秒">−5s</button><button class="abbtn" data-act="ab-seek" data-d="5" aria-label="前进 5 秒">+5s</button>
+  const el = AUD.el, playing = el && !el.paused, a = AMAP[AUD.aid], pct = el && AUD.dur ? (el.currentTime / AUD.dur * 100).toFixed(2) : 0;
+  /* v1.15 迷你播放器：浮在底栏上方；进度条可点按跳转；常用的播放、±5 秒、单句循环在第一行，速度 / 跟随 / 关闭收在展开行 */
+  b.innerHTML = `<div class="abprog" data-act="ab-seekto" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i id="abprog" style="width:${pct}%"></i></div>
+  <div class="abrow"><button class="abbtn big" data-act="ab-play" aria-label="${playing ? "暂停" : "播放"}">${playing ? I.pause : I.play}</button>
   <div class="abmeta"><b>${esc(a.titleZh)}</b><span class="num" id="abtime">${fmtT(el ? el.currentTime : 0)} / ${fmtT(AUD.dur)}</span></div>
-  <button class="abbtn" data-act="ab-rate">${AUD.rate}×</button>
-  <button class="abbtn ${AUD.loop != null ? "on" : ""}" data-act="ab-loop" title="单句循环">单句循环</button>
-  <button class="abbtn ${AUD.follow ? "on" : ""}" data-act="ab-follow" title="跟随高亮">跟随</button>
-  <button class="abbtn" data-act="ab-close" aria-label="关闭播放条">${I.x}</button></div>`;
+  <button class="abbtn" data-act="ab-seek" data-d="-5" aria-label="后退 5 秒">−5s</button><button class="abbtn" data-act="ab-seek" data-d="5" aria-label="前进 5 秒">+5s</button>
+  <button class="abbtn ic ${AUD.loop != null ? "on" : ""}" data-act="ab-loop" aria-label="单句循环" aria-pressed="${AUD.loop != null}" title="单句循环">${I.loop1}</button>
+  <button class="abbtn ic" data-act="ab-more" aria-label="${AUD.barx ? "收起" : "更多播放选项"}" aria-expanded="${!!AUD.barx}">${AUD.barx ? I.down : I.up}</button></div>
+  ${AUD.barx ? `<div class="abrow x2"><button class="abbtn" data-act="ab-rate">速度 ${AUD.rate}×</button><button class="abbtn ${AUD.follow ? "on" : ""}" data-act="ab-follow" aria-pressed="${!!AUD.follow}">${I.follow}跟随高亮</button><button class="abbtn" data-act="ab-close">${I.x}关闭播放条</button></div>` : ""}`;
+  const pp = $("#pplay"); if (pp && VIEW === "practice" && AUD.aid === PR_ID) pp.innerHTML = playing ? I.pause : I.play;
+  dockMeasure();
 }
 function calibrateHere(aid, g) {
   const el = AUD.el; if (!el || AUD.aid !== aid || !AUD.raw) { toast("先播放这篇的音频，再在句子开始时点「对齐」"); return; }
@@ -1504,16 +1470,17 @@ const isUser = id => typeof id === "string" && id.slice(0, 2) === "u_";
 let ITEMS = {};
 const CAT_ALL = CATS.concat(["其他"]);
 CATCOL["其他"] = ["#4F6272", "#93A7B5"]; CATGLYPH["其他"] = "读";
+/* v1.15 底栏：今日 / 书架（精读 + 短篇）/ 复习 / 听说 / 我的 */
 const TABS = [
-  { v: "home", n: "今日", ic: "sun", subs: [["本周精读", "s-push"], ["下周推送", "s-next"], ["学习规则", "s-rules"]] },
-  { v: "jing", n: "精读", ic: "book", subs: [["导入内容", "s-imp"], ["我的精读库", "s-mine"], ["推荐演讲", "s-rec"]] },
-  { v: "short", n: "短篇", ic: "lib", subs: CATS.map(c => [c, "c-" + c]) },
-  { v: "review", n: "复习", ic: "mem", subs: [["单词", "s-words"], ["句子", "s-sents"], ["闪卡复习", "s-flash"], ["考试", "s-week"]] },
-  { v: "practice", n: "听说", ic: "ear", subs: [["听力通读", "s-listen"], ["口语跟读", "s-speak"]] },
+  { v: "home", n: "今日", ic: "sun", subs: [["今日任务", "s-task"], ["本周精读", "s-push"], ["本周读物", "s-wk"], ["本周考试", "s-exam"], ["学习足迹", "s-foot"], ["下周推送", "s-next"]] },
+  { v: "shelf", n: "书架", ic: "lib", subs: [["精读", "sh-jing"], ["短篇", "sh-short"]] },
+  { v: "review", n: "复习", ic: "mem", subs: [["单词", "s-words"], ["句子", "s-sents"], ["AI 复习", "s-ai"], ["考试", "s-week"]] },
+  { v: "practice", n: "听说", ic: "ear", subs: [["听力通读", "s-listen"], ["口语跟读", "s-speak"], ["听写精听", "s-dict"]] },
+  { v: "me", n: "我的", ic: "user", subs: [["阅读历史", "s-hist"], ["学习与奖励", "s-g1"], ["AI 接口", "s-g2"], ["外观与阅读", "s-g3"], ["数据与 App", "s-g4"]] },
 ];
-const VIEWNAMES = new Set(["home", "jing", "short", "review", "practice", "reward", "export", "prefs", "read", "imp", "disc"]);
+const VIEWNAMES = new Set(["home", "shelf", "jing", "short", "review", "practice", "me", "reward", "export", "prefs", "read", "imp", "disc"]);
 const ALIAS = { mem: ["review", "s-words"], exam: ["review", "s-week"], lib: ["short", null] };
-const VTITLE = { home: "今日", jing: "精读学习", short: "短篇学习", review: "复习", practice: "听说练习", reward: "成就奖励", export: "导出", prefs: "设置", imp: "导入内容", disc: "发现文章" };
+const VTITLE = { home: "今日", shelf: "书架", jing: "书架", short: "书架", review: "复习", practice: "听说", me: "我的", reward: "成就奖励", export: "导出", prefs: "设置", imp: "手动导入", disc: "发现文章" };
 const MEM_ANCH = new Set(["s-words", "s-sents", "s-flash"]), EXAM_ANCH = new Set(["s-week", "s-prac", "s-final", "s-hist"]);
 let LAST_TAB = "home", REVIEW_TAB = "mem";
 const jingDone = () => S.done.filter(d => isUser(d.a) && AMAP[d.a]);
@@ -1560,7 +1527,7 @@ function rollover() {
   if (isDone(S.cur.art)) {
     const nx = pickNext();
     S.cur = { art: nx, weekStart: addDays(S.cur.weekStart, 7 * k), ext: 0, bonus: false }; S.nextPick = null; save();
-    setTimeout(() => toast(nx ? "新的一周：《" + AMAP[nx].title + "》" : "精读库没有待读内容了，去「发现文章」找一篇新的吧"), 400);
+    setTimeout(() => toast(nx ? "新的一周：《" + AMAP[nx].title + "》" : "书架上没有待读的精读了，点右上角放大镜「发现文章」找一篇新的吧"), 400);
   } else pendingRoll = true;
 }
 function resolveRoll(mode) {
@@ -1578,7 +1545,7 @@ function resolveRoll(mode) {
 function showRollModal() {
   const a = AMAP[S.cur.art]; if (!a) { pendingRoll = false; return; }
   const nx = pickNext();
-  modal(`<h2>上一周的精读还没读完</h2><p class="muted">《${esc(a.title)}》阅读进度 ${Math.round(progOf(a.id) * 100)}%。按规则，未完成可以延期一周继续学，也可以换成下一篇（当前进度会保留在精读库里）。</p>
+  modal(`<h2>上一周的精读还没读完</h2><p class="muted">《${esc(a.title)}》阅读进度 ${Math.round(progOf(a.id) * 100)}%。按规则，未完成可以延期一周继续学，也可以换成下一篇（当前进度会保留在书架上）。</p>
   <div class="acts">${nx ? `<button class="btn ghost" data-act="roll-new">换成《${esc(AMAP[nx].title.slice(0, 18))}》</button>` : `<button class="btn ghost" data-act="roll-imp">导入新内容</button>`}<button class="btn" data-act="roll-ext">延期一周</button></div>`, { lock: true });
 }
 
@@ -1622,7 +1589,7 @@ function vReward() {
 }
 
 /* ---------- chrome: top bar, tab bar, sidebar, "…" menu ---------- */
-function tabOf(v) { if (v === "read") return READ_ID && isUser(READ_ID) ? "jing" : "short"; if (v === "imp" || v === "disc") return "jing"; if (v === "reward" || v === "export" || v === "prefs") return null; return v; }
+function tabOf(v) { if (v === "read" || v === "imp" || v === "disc" || v === "jing" || v === "short") return "shelf"; if (v === "reward" || v === "export" || v === "prefs") return "me"; return v; }
 function isSubView(v) { return v === "read" || v === "imp" || v === "disc" || v === "reward" || v === "export" || v === "prefs"; }
 function secName() { if (VIEW === "read" && READ_ID && AMAP[READ_ID]) return AMAP[READ_ID].title; return VTITLE[VIEW] || ""; }
 function subsOf(n) {
@@ -1635,16 +1602,17 @@ function subsOf(n) {
 function renderChrome() {
   const nv = Object.keys(VOC).length, ns = Object.keys(SEN).length, due = dueCards().length, tab = tabOf(VIEW), mode = document.documentElement.dataset.mode;
   $("#side").innerHTML = `<button class="brand mebtn" data-act="me" title="我的 · 主题配色" aria-label="我的与主题配色">${PWA ? '<img class="logo" src="icons/icon-192.png" alt="">' : '<div class="logo">TED</div>'}<div class="bt"><b>TED 精读计划</b><span>精读 ${jingDone().length} 篇 · 短篇 ${shortDone().length}/20 · Lv.${levelOf(S.xp).i}</span></div></button>
-  <nav class="nav">${TABS.map((n, i) => `<button class="ni ${tab === n.v ? "on" : ""}" data-act="go" data-v="${n.v}" title="${n.n}"><span class="ic">${I[n.ic]}</span><span class="no">${i + 1}</span><span class="lbl">${VTITLE[n.v]}</span>${n.v === "review" && due ? `<span class="nb num">${due > 99 ? "99+" : due}</span>` : ""}</button>
+  <nav class="nav">${TABS.map((n, i) => `<button class="ni ${tab === n.v ? "on" : ""}" data-act="tab" data-v="${n.v}" title="${n.n}"><span class="ic">${I[n.ic]}</span><span class="no">${i + 1}</span><span class="lbl">${VTITLE[n.v]}</span>${n.v === "review" && due ? `<span class="nb num">${due > 99 ? "99+" : due}</span>` : ""}</button>
   ${tab === n.v && subsOf(n).length ? `<div class="sub">${subsOf(n).map((s, j) => `<button data-act="sub" data-v="${VIEW === "read" ? "read" : n.v}" data-a="${s[1]}"><span class="no">${i + 1}.${j + 1}</span>${esc(s[0])}</button>`).join("")}</div>` : ""}`).join("")}</nav>
-  ${FULL ? `<button class="sideimp" data-act="go" data-v="imp">${I.plus}<span class="lbl">导入内容</span></button><button class="sideimp sidedisc ${VIEW === "disc" ? "on" : ""}" data-act="go" data-v="disc">${I.find}<span class="lbl">发现文章</span></button>` : ""}
+
   <div class="sidefoot">${PWA ? (isStandalone() ? "已安装 · 离线可用<br>数据保存在本设备" : "离线可用 · 数据保存在本设备") : Cloud.db ? "数据已云端同步，手机与电脑通用" : "数据保存在本机浏览器"}<div class="faint" style="margin-top:4px">版本 ${APP_VER}</div></div>`;
   const left = mode === "S" ? (isSubView(VIEW) ? `<button class="iconbtn" data-act="back" aria-label="返回">${I.back}</button>` : `<button class="iconbtn mebtn2" data-act="me" aria-label="我的与主题配色"><span class="meav">${PWA ? '<img src="icons/icon-192.png" alt="">' : '<span class="logo" style="width:32px;height:32px;font-size:10px">TED</span>'}</span></button>`) : `<button class="iconbtn" data-act="toc" aria-label="折叠侧栏" title="折叠/展开侧栏">${I.side}</button>`;
-  const ttl = mode === "S" ? `<div class="bartitle"><b>${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VTITLE[VIEW] || "")}</b>${VIEW === "read" && READ_ID && AMAP[READ_ID] ? `<span class="dot">·</span><span class="secn">${esc(AMAP[READ_ID].title)}</span>` : ""}</div>`
-    : `<div class="bartitle"><b>TED 精读</b><span class="dot">·</span><span class="secn">${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读学习" : "短篇学习") : VTITLE[VIEW] || "")}${VIEW === "read" && READ_ID && AMAP[READ_ID] ? " · " + esc(AMAP[READ_ID].title) : ""}</span></div>`;
+  const ttl = mode === "S" ? `<div class="bartitle"><b>${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VIEW === "prefs" ? prefsTitle() : VTITLE[VIEW] || "")}</b>${VIEW === "read" && READ_ID && AMAP[READ_ID] ? `<span class="dot">·</span><span class="secn">${esc(AMAP[READ_ID].title)}</span>` : ""}</div>`
+    : `<div class="bartitle"><b>TED 精读</b><span class="dot">·</span><span class="secn">${esc(VIEW === "read" ? (isUser(READ_ID) ? "精读" : "短篇") : VIEW === "prefs" ? prefsTitle() : VTITLE[VIEW] || "")}${VIEW === "read" && READ_ID && AMAP[READ_ID] ? " · " + esc(AMAP[READ_ID].title) : ""}</span></div>`;
   const stat = mode === "L" ? `<div class="stat"><span>${flameSmall()} 连续 <b class="num">${streak()}</b> 天</span><span>XP <b class="num">${S.xp}</b></span><span>金币 <b class="num">${S.coins}</b></span></div>` : "";
-  $("#topbar").innerHTML = left + ttl + stat + tmBtnHTML() + (FULL && mode === "S" ? `<button class="iconbtn topdisc" data-act="go" data-v="disc" aria-label="发现文章">${I.find}</button>` : "") + (FULL ? `<button class="${mode === "L" ? "btn sm" : "iconbtn"} topimp" data-act="go" data-v="imp" aria-label="导入内容">${I.plus}${mode === "L" ? "导入" : ""}</button>` : "") + `<button class="iconbtn topmore" data-act="more" aria-label="更多" aria-haspopup="menu" title="更多：计时、AI 复习、导出、屏幕大小、设置…">${I.more}</button>`;
-  $("#bottombar").innerHTML = TABS.map(t => `<button class="tb ${tab === t.v ? "on" : ""}" data-act="go" data-v="${t.v}">${I[t.ic]}<span>${t.n}</span>${t.v === "review" && due ? `<i class="tbdot num">${due > 99 ? "99+" : due}</i>` : ""}</button>`).join("");
+  $("#topbar").innerHTML = left + ttl + stat + tmBtnHTML() + (FULL ? `<button class="iconbtn topdisc ${VIEW === "disc" ? "on" : ""}" data-act="go" data-v="disc" aria-label="发现文章" title="发现文章：按兴趣找高质量长文并导入">${I.find}</button>` : "") + `<button class="iconbtn topmore" data-act="more" aria-label="更多" aria-haspopup="menu" title="更多：手动导入、屏幕大小">${I.more}</button>`;
+  $("#bottombar").innerHTML = TABS.map(t => `<button class="tb ${tab === t.v ? "on" : ""}" data-act="tab" data-v="${t.v}" aria-label="${t.n}"${tab === t.v ? ' aria-current="page"' : ""}>${I[t.ic]}<span>${t.n}</span>${t.v === "review" && due ? `<i class="tbdot num">${due > 99 ? "99+" : due}</i>` : ""}</button>`).join("");
+  dockMeasure();
   const recent = Object.values(VOC).sort((a, b) => b.l - a.l).slice(0, 14);
   $("#membar").innerHTML = `<div class="mtitle">${I.mem}记忆栏</div><span class="muted num" style="white-space:nowrap">单词 ${nv} · 句子 ${ns} · 待复习 ${due}</span>
   <div class="chips">${recent.length ? recent.map(v => `<button class="chip" data-act="memword" data-k="${esc(v.k)}">${esc(lx(v.k) ? lx(v.k).w : v.k)}</button>`).join("") : '<span class="faint">阅读时点击单词，就会出现在这里</span>'}</div>
@@ -1656,16 +1624,10 @@ function moreMenu(btn) {
   if ($(".menu.more")) { closeMenus(); return; }
   closeMenus(); const r = btn.getBoundingClientRect(), cur = document.documentElement.dataset.mode;
   const m = document.createElement("div"); m.className = "menu more";
-  m.innerHTML = `${FULL ? `<button data-act="go" data-v="disc">${I.find}发现文章</button>` : ""}<button data-act="timer">${I.timer}学习计时与计划</button>
-  <button data-act="airev">${I.spark}AI 复习与学习教练</button>
-  <button data-act="go" data-v="reward">${I.trophy}成就奖励</button>
-  <button data-act="go" data-v="export">${I.out}导出 PDF / Excel</button>
-  <button data-act="go" data-v="prefs" data-a="s-backup">${I.swap}备份与迁移</button>
-  <div class="msep"></div>
+  /* v1.15：计时、AI 复习、成就、导出、备份、设置、检查更新都已归入顶栏计时钮 / 复习页 / 「我的」，这里只留它们没有覆盖的 */
+  m.innerHTML = `${FULL ? `<button data-act="go" data-v="imp">${I.plus}手动导入<span class="mdesc">文件、粘贴文本、字幕、音频</span></button><div class="msep"></div>` : ""}
   <div class="mrow"><span>屏幕</span><div class="seg"><button class="${cur === "L" ? "on" : ""}" data-act="setscreen" data-m="L">大屏</button><button class="${cur === "S" ? "on" : ""}" data-act="setscreen" data-m="S">小屏</button></div></div>
-  ${PWA && !isStandalone() ? `<button data-act="install">${I.out}安装到桌面</button>` : ""}${PWA ? `<button data-act="chkupd">${I.spark}检查更新</button>` : ""}
-  <div class="msep"></div>
-  <button data-act="go" data-v="prefs">${I.gear}设置</button>`;
+  ${PWA && !isStandalone() ? `<div class="msep"></div><button data-act="install">${I.out}安装到桌面</button>` : ""}`;
   document.body.appendChild(m);
   const w = m.offsetWidth; m.style.left = Math.max(10, Math.min(r.right - w, innerWidth - w - 10)) + "px"; m.style.top = (r.bottom + 6) + "px";
 }
@@ -1679,7 +1641,8 @@ function render() {
     ensureFull().then(() => render()).catch(() => { v.innerHTML = `<div class="empty" style="margin-top:20px">组件加载失败，请检查网络后刷新 App。</div>`; });
     return;
   }
-  const fn = { home: vHome, jing: vJing, short: vShort, review: vReview, read: vRead, practice: vPractice, reward: vReward, export: vExport, prefs: vPrefs, imp: vImp, disc: vDisc }[VIEW] || vHome;
+  if (VIEW === "jing" || VIEW === "short") { SHELF.tab = VIEW; VIEW = "shelf"; }
+  const fn = { home: vHome, shelf: vShelf, review: vReview, read: vRead, practice: vPractice, me: vMe, reward: vReward, export: vExport, prefs: vPrefs, imp: vImp, disc: vDisc }[VIEW] || vHome;
   v.innerHTML = fn();
   { const r = document.documentElement; r.classList.toggle("hasLT", !!v.querySelector(":scope > .lt, :scope > .sechead:first-child h2")); r.classList.remove("scrolled", "tbmin"); }
   v.querySelectorAll(".empty:not(.noill)").forEach((el, i) => { if (!el.querySelector(".eill") && el.textContent.length > 8) el.insertAdjacentHTML("afterbegin", svgEmpty(["book", "cards", "quote"][i % 3])); });
@@ -1692,8 +1655,9 @@ function render() {
 function doSub(v, a) {
   if (v === "read" && a.startsWith("m-")) { READ_MODE = a.slice(2); setReadMode(); return; }
   if (v === "read" && a.startsWith("mod-")) { setMod(READ_ID, +a.slice(4)); renderChrome(); return; }
-  if ((v === "short" || v === "lib") && a.startsWith("c-")) { LIB_CAT = a.slice(2); if (VIEW !== "short") go("short"); else render(); return; }
-  if (v === "review") { const want = EXAM_ANCH.has(a) ? "exam" : "mem"; if (VIEW !== "review" || REVIEW_TAB !== want) { REVIEW_TAB = want; if (VIEW !== "review") { go("review", a); return; } render(); } if (a === "s-flash") startFlash(); }
+  if ((v === "short" || v === "lib") && a.startsWith("c-")) { SHELF.tab = "short"; SHELF.open = "c:" + a.slice(2); go("shelf"); return; }
+  if (v === "shelf" && a.startsWith("sh-")) { SHELF.tab = a.slice(3); SHELF.open = null; if (VIEW !== "shelf") go("shelf"); else render(); window.scrollTo(0, 0); return; }
+  if (v === "review") { const want = a === "s-ai" ? "ai" : EXAM_ANCH.has(a) ? "exam" : "mem"; if (a === "s-words" || a === "s-sents") FOLD.add(a); if (VIEW !== "review" || REVIEW_TAB !== want || a === "s-words" || a === "s-sents") { REVIEW_TAB = want; if (VIEW !== "review") { go("review", a); return; } render(); } if (a === "s-flash") startFlash(); if (a === "s-ai") { window.scrollTo(0, 0); return; } }
   const el = document.getElementById(a); if (el) el.scrollIntoView({ behavior: S.set.motion ? "smooth" : "auto", block: "start" });
 }
 
@@ -1710,21 +1674,6 @@ function uMix(hex, amt) {   // amt<0 加深，amt>0 提亮
   return "#" + [n >> 16 & 255, n >> 8 & 255, n & 255].map(f).map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 /* 每篇文章一张确定的封面：配色来自主题分类，纹样来自来源类型，几何细节来自标题哈希 */
-function cover(o) {
-  const cat = o.cat && CATCOL[o.cat] ? o.cat : "其他", [c1, c2] = CATCOL[cat], h = uHash(o.id || o.title), r = k => ((h >>> k) & 255) / 255;
-  const st = o.st || "mine", lt = uMix(c2, .35), dk = uMix(c1, -.38), id = "cv" + h.toString(36) + st;
-  let art = "";
-  if (st === "ted") art = `<circle cx="${24 + r(0) * 16}" cy="${30 + r(8) * 12}" r="${17 + r(16) * 6}" fill="${c2}" opacity=".85"/><circle cx="${40 - r(4) * 8}" cy="${44 + r(12) * 6}" r="${7 + r(20) * 4}" fill="${lt}" opacity=".9"/><rect x="6" y="7" width="13" height="4.5" rx="1" fill="#E62B1E"/>`;
-  else if (st === "news") { for (let i = 0; i < 6; i++) art += `<rect x="7" y="${14 + i * 6.4}" width="${18 + ((h >>> (i * 3)) & 15) * 2}" height="2.4" rx="1.2" fill="${i ? lt : "#FFFFFF"}" opacity="${i ? .55 : .9}"/>`; art += `<rect x="7" y="7" width="46" height="1.4" fill="#FFFFFF" opacity=".7"/>`; }
-  else if (st === "classic") art = `<rect x="5" y="5" width="50" height="70" rx="2" fill="none" stroke="${lt}" stroke-width="1" opacity=".8"/><rect x="8" y="8" width="44" height="64" rx="1" fill="none" stroke="${lt}" stroke-width=".5" opacity=".6"/><path d="M30 ${26 + r(2) * 6}l7 8-7 8-7-8z" fill="${c2}"/><circle cx="30" cy="${34 + r(2) * 6}" r="2" fill="#FFFFFF" opacity=".85"/>`;
-  else if (st === "wiki") { for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) { const on = (h >>> ((y * 4 + x) % 30)) & 1; art += `<rect x="${8 + x * 11.5}" y="${10 + y * 11.5}" width="9" height="9" rx="1.5" fill="${on ? c2 : lt}" opacity="${on ? .9 : .28}"/>`; } }
-  else if (st === "exam") { for (let i = 0; i < 7; i++) art += `<line x1="8" x2="52" y1="${14 + i * 7}" y2="${14 + i * 7}" stroke="${lt}" stroke-width=".8" opacity=".55"/>`; art += `<path d="M18 40l7 7 15-17" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`; }
-  else if (st === "x") { for (let i = -4; i < 8; i++) art += `<line x1="${i * 9}" y1="0" x2="${i * 9 + 40}" y2="80" stroke="${lt}" stroke-width="2.2" opacity=".32"/>`; art += `<text x="30" y="46" text-anchor="middle" font-family="Georgia,serif" font-size="24" font-weight="700" fill="#FFFFFF" opacity=".92">X</text>`; }
-  else if (st === "web") { const cx = r(0) > .5 ? 60 : 0; for (let i = 1; i < 6; i++) art += `<circle cx="${cx}" cy="0" r="${i * 11 + r(8) * 4}" fill="none" stroke="${i % 2 ? lt : c2}" stroke-width="${i % 2 ? 1.2 : 3.4}" opacity="${i % 2 ? .5 : .8}"/>`; }
-  else { for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) art += `<circle cx="${9 + x * 10.5}" cy="${10 + y * 9.5}" r="${((h >>> ((x + y * 5) % 29)) & 3) * .5 + .7}" fill="${lt}" opacity=".5"/>`; }
-  const g = CATGLYPH[cat] || "读";
-  return `<span class="cv${o.big ? " big" : ""}" aria-hidden="true"><svg viewBox="0 0 60 80" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${dk}"/></linearGradient></defs><rect width="60" height="80" fill="url(#${id})"/>${art}<rect x="0" y="0" width="3" height="80" fill="#000000" opacity=".16"/></svg>${o.big && o.title ? `<b class="cvt" lang="en">${esc(o.title)}</b>` : ""}<i class="cvg">${g}</i></span>`;
-}
 /* 进度环：p 0–1 */
 function ring(p, size, label, cls) {
   const R = 15.5, C = 2 * Math.PI * R, v = Math.max(0, Math.min(1, p || 0));
@@ -1759,58 +1708,6 @@ function svgEmpty(kind) {   // 空状态插图
   return { book, cards, quote }[kind] || book;
 }
 
-function vHome() {
-  const a = S.cur.art && AMAP[S.cur.art] ? AMAP[S.cur.art] : null;
-  const wd = Math.max(0, weekDay()), st = streak(), lv = levelOf(S.xp), m = multOf(st);
-  const exA = examTaken(1), exB = examTaken(2), q = queue(), canPick = !!a && wd >= 4;
-  let push;
-  if (a) {
-    const p = progOf(a.id), done = isDone(a.id), T = TR[a.id], X = TX(a.id), [c1, c2] = CATCOL[a.cat] || CATCOL["其他"];
-    const im = ITEMS[a.id] || {};
-    push = `<div class="push haspush"><div class="pcover">${cover({ id: a.id, title: a.title, cat: a.cat, st: im.id ? srcType(im) : "ted", big: 1 })}</div>
-      <div class="eyebrow"><span class="tag" style="background:${c1};color:#FFFFFF">${a.cat}</span><span>本周精读</span><span>·</span><span>第 ${jingDone().length + (done ? 0 : 1)} 篇</span></div>
-      <h1>${esc(a.title)}</h1><div class="zh">${a.ted.speaker ? esc(a.ted.speaker) + " · " : ""}${T ? T.words + " 词 · " + X.mods.length + " 个部分" : ""}${T && T.audio ? " · 已导入原声" : ""}${T && T.zhMode && T.zhMode !== "none" ? " · 中英对照" : ""}</div>
-      <div class="pring">${ring(p, 58)}<div><b>${done ? "本周已读完" : p > 0 ? "已读 " + Math.round(p * 100) + "%" : "还没开始"}</b><span>${T ? "共 " + X.mods.length + " 个部分 · 约 " + Math.max(1, Math.round(T.words / 180)) + " 分钟" : "本周计划分几天读完"}</span></div></div>
-      <div class="row" style="margin-top:14px">${done ? `<span class="tag g">本周已完成</span><button class="btn ghost" data-act="read" data-id="${a.id}">再读一遍</button><button class="btn" data-act="go" data-v="jing">选下一篇</button>${homeDiscHTML()}` :
-      `<button class="btn" data-act="read" data-id="${a.id}">${p > 0 ? "继续精读" : "开始精读"}</button>${T && T.audio ? `<button class="btn ghost" data-act="go" data-v="practice" data-a="s-listen">${I.ear}听现场原声</button>` : `<button class="btn ghost" data-act="homeaudio">${I.ear}添加现场原声</button>`}`}</div>
-      ${planHTML(a, wd, done)}${weekDaysHTML()}</div>`;
-  } else {
-    push = `<div class="push noitem"><div class="pshelf" aria-hidden="true">${["科技", "哲学", "历史", "人生感悟", "旅游"].map((c, i) => cover({ id: "shelf" + i, cat: c, st: ["ted", "classic", "news", "web", "wiki"][i] })).join("")}</div><div class="eyebrow"><span class="tag g">精读学习</span></div><h1>还没有本周精读</h1>
-      <div class="zh">导入一篇英文材料（TED 讲稿、文章、PDF、Word、字幕都可以），一键生成精读推送：自动拆成几个部分，按一周计划分阶段读完。</div>
-      <div class="row" style="margin-top:14px"><button class="btn" data-act="go" data-v="imp">${I.plus}导入内容，生成推送</button>${homeDiscHTML()}<button class="btn ghost" data-act="go" data-v="jing" data-a="s-rec">推荐演讲</button></div>
-      ${q.length ? `<div style="margin-top:14px"><b style="font-size:13px">精读库里待读的内容</b><div class="topics">${q.slice(0, 6).map(id => `<button class="topic" data-act="setpush" data-id="${id}">${esc(ITEMS[id].title)}</button>`).join("")}</div><div class="faint" style="font-size:11.5px;margin-top:6px">点一篇即设为本周精读</div></div>` : ""}</div>`;
-  }
-  const sh = ARTS.find(x => !isDone(x.id));
-  const now = new Date(), tm = tmS(), goal = Math.max(5, (tm.plan && tm.plan.mins) || 30), todayMin = Math.floor((tm.day[todayK()] || 0) / 60);
-  const yr = todayK().slice(0, 4), doneYr = jingDone().filter(d => (d.d || "").slice(0, 4) === yr).slice().reverse();
-  return `<div class="lt"><span class="ltd">${now.getMonth() + 1}月${now.getDate()}日 星期${"日一二三四五六"[now.getDay()]}</span><h1>今日</h1></div>${installCard()}
-  ${S.cur.ext && a ? `<div class="banner" style="margin-bottom:12px"><span>本篇已延期 ${S.cur.ext} 周，保持节奏就好。</span></div>` : ""}
-  <div class="hero" id="s-push">${push}
-    <div class="statcol">
-      <div class="panel goalp"><div class="srow">${ring(todayMin / goal, 68, todayMin + "<small>分</small>")}<div class="gtx"><b>今日阅读</b><span>${todayMin >= goal ? "今日目标已达成" : "目标 " + goal + " 分钟，还差 " + (goal - todayMin) + " 分钟"}</span><span class="stk">${flameSVG}<b class="num">${st}</b> 天连续<em>奖励 <b class="multv">×${m}</b>${st >= 30 ? "" : " · 再 " + ([3, 7, 14, 30].find(x => x > st) - st) + " 天升级"}</em></span></div></div>${weekDots()}</div>
-      <div class="panel lvlp"><div class="srow">${ring(lv.next ? (S.xp - lv.base) / (lv.next - lv.base) : 1, 62, "Lv." + lv.i, "gold")}<div><b class="lvn">${esc(lv.name)}</b><div class="muted num">${S.xp} XP${lv.next ? " · 距下一级 " + (lv.next - S.xp) : ""}</div></div></div>
-        <div class="kv3"><div>${I.book || ""}<b>${jingDone().length}</b><span>精读完成</span></div><div>${I.spark}<b>${Object.keys(VOC).length}</b><span>点学单词</span></div><div>${I.chat || ""}<b>${Object.keys(SEN).length}</b><span>分析句子</span></div></div></div>
-      ${(() => { const hm = heatmap(26); return `<div class="panel heatp"><div class="row" style="justify-content:space-between"><b>学习足迹</b><span class="muted" style="font-size:12px">近半年 · ${hm.act} 天${hm.mins ? " · " + hm.mins + " 分钟" : ""}</span></div>${hm.html}<div class="heatlg"><span>少</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>多</span></div></div>`; })()}
-      <div class="panel"><div class="row" style="justify-content:space-between"><b>本周考试</b><span class="muted" style="font-size:12px">每周两次 · 约 10 题</span></div>
-        <div class="row" style="margin-top:8px">${examBtn(1, exA, wd)}${examBtn(2, exB, wd)}</div></div>
-    </div>
-  </div>
-  <div class="sec" id="s-shelf"><div class="sechead"><h2>今年读完</h2><span class="muted" style="font-size:13px">${doneYr.length} 篇精读</span></div>
-    <div class="shelf">${doneYr.map(d => { const it = ITEMS[d.a] || {}, aa = AMAP[d.a] || {}; return `<button class="sbook" data-act="read" data-id="${d.a}" title="${esc(aa.title || it.title || "")}">${cover({ id: d.a, title: aa.title || it.title, cat: aa.cat, st: it.id ? srcType(it) : "ted" })}<span>${esc(aa.title || it.title || "")}</span></button>`; }).join("")}<button class="sbook slot" data-act="go" data-v="${a ? "jing" : "imp"}"><span class="cvslot">${I.plus}</span><span>${doneYr.length ? "下一本" : "读完的精读会摆在这里"}</span></button></div></div>
-  ${a ? `<div class="sec" id="s-next"><div class="sechead"><h2>下周推送</h2><span class="muted" style="font-size:12px">${canPick ? "现在可以选择" : "本周最后 3 天开放（还有 " + Math.max(0, 4 - wd) + " 天）"}</span></div>
-    <div class="panel">${q.length ? `<div class="muted" style="font-size:13px">${S.nextPick && ITEMS[S.nextPick] ? "已选：<b>" + esc(ITEMS[S.nextPick].title) + "</b>，下周自动推送。" : "从精读库里选一篇作为下周推送；不选则按导入顺序推送。"}</div>
-      <div class="topics">${q.map(id => `<button class="topic ${S.nextPick === id ? "on" : ""}" data-act="nextpick" data-id="${id}" ${canPick ? "" : "disabled"}>${esc(ITEMS[id].title)}</button>`).join("")}</div>` : `<div class="muted" style="font-size:13px">精读库里没有待读内容。导入新内容后，下周会自动推送。</div>`}
-      <div class="row" style="margin-top:10px"><button class="btn sm ghost" data-act="go" data-v="imp">${I.plus}导入新内容</button></div></div></div>` : ""}
-  ${sh ? `<div class="sec"><div class="sechead"><h2>今日短篇</h2><button class="linkbtn" data-act="go" data-v="short">全部 20 篇</button></div>
-    <button class="acard wide" data-act="read" data-id="${sh.id}">${cover({ id: sh.id, title: sh.title, cat: sh.cat, st: "ted" })}<span class="faint" style="font-size:11.5px">${sh.cat} · ${esc(sh.sub)} · 约 ${sh.words} 词</span><h3>${esc(sh.title)}</h3><span class="zh">${esc(sh.titleZh)}</span></button></div>` : ""}
-  <div class="sec" id="s-rules"><div class="sechead"><h2>学习规则</h2></div>
-    <div class="rules">
-      <div class="rule">${I.calendar}<div><b>一周一篇精读</b>自动拆成几部分，按计划几天读完，小测验通过即完成</div></div>
-      <div class="rule">${I.flag}<div><b>可以延期</b>没读完可延一周，也可以换下一篇</div></div>
-      <div class="rule">${I.swap}<div><b>换文章先"放弃"</b>本周没读完时，改学别篇要先点"放弃"</div></div>
-      <div class="rule">${I.gift}<div><b>连续越久奖励越大</b>3/7/14/30 天：经验 ×1.2/1.5/2/3，卡片更稀有；读完 20 篇开放终极考试</div></div>
-    </div></div>`;
-}
 
 /* ---------- views: 精读学习 / 短篇学习 / 复习 ---------- */
 function jingCard(m) {
@@ -1825,16 +1722,6 @@ function jingCard(m) {
 function recList(btnLabel) {
   return `<div class="reclist">${ARTS.map(a => `<div class="rec">${cover({ id: a.id, title: a.ted.title, cat: a.cat, st: "ted" })}<div class="rt"><b>${esc(a.ted.title)}</b><span>${esc(a.ted.speaker)} · ${a.ted.year} · ${a.cat}</span></div><div class="row"><a class="btn sm ghost" href="${esc(a.ted.url)}/transcript?language=en" target="_blank" rel="noopener">讲稿</a>${FULL ? `<button class="btn sm" data-act="imprec" data-id="${a.id}">${btnLabel}</button>` : ""}</div></div>`).join("")}</div>`;
 }
-function vJing() {
-  const items = Object.values(ITEMS).sort((x, y) => y.at - x.at);
-  return `<div class="sechead"><h2>精读学习</h2><span class="muted">完成 ${jingDone().length} 篇 · 库中 ${items.length} 篇</span></div>
-  ${FULL ? `<button class="impcard" id="s-imp" data-act="go" data-v="imp"><span class="ib">${I.plus}</span><span class="it"><b>导入内容，生成精读推送</b><span>TXT · PDF · Word · 字幕 · 粘贴文本，可附中文译文和音频</span></span><span class="go">${I.down}</span></button><button class="impcard alt" data-act="go" data-v="disc" style="margin-top:10px"><span class="ib">${I.find}</span><span class="it"><b>发现文章：按兴趣自动找长文</b><span>选几个兴趣板块，AI 帮你挑高质量英文长文</span></span><span class="go">${I.down}</span></button>`
-    : `<div class="fullcta" id="s-imp"><div>精读学习需要在 App 版中导入内容。</div>${PWA_URL ? `<a class="btn" href="${PWA_URL}" target="_blank" rel="noopener">打开 App 版</a>` : ""}</div>`}
-  ${FULL ? alnLibHTML() : ""}
-  <div class="sec" id="s-mine"><div class="sechead"><h3>我的精读库</h3>${items.length ? `<span class="muted" style="font-size:12px">按来源和主题分类 · 点一篇设为本周精读或预览</span>` : ""}</div>
-  ${libHTML(items)}</div>
-  <div class="sec" id="s-rec"><div class="sechead"><h3>推荐演讲 · 20 场 TED</h3><span class="muted" style="font-size:12px">打开讲稿复制，再点「导入」粘贴</span></div>${recList("导入")}</div>`;
-}
 function jingOpen(id) {
   const cur = S.cur.art;
   if (id === cur || isDone(id)) return openRead(id);
@@ -1842,20 +1729,6 @@ function jingOpen(id) {
   if (!cur || !AMAP[cur] || isDone(cur)) { modal(`<h2>${t}</h2><p class="muted">设为本周精读后，按一周计划分部分读完，完成测验即可获得奖励。</p><div class="acts"><button class="btn ghost" data-act="read" data-id="${id}">只预览</button><button class="btn" data-act="setpush" data-id="${id}">设为本周精读</button></div>`); return; }
   modal(`<h2>更换本周精读？</h2><p class="muted">本周的《${esc(AMAP[cur].title)}》还没读完（进度 ${Math.round(progOf(cur) * 100)}%）。按规则，改学《${t}》需要先放弃当前这篇，进度会保留。也可以把它排到下周。</p>
   <div class="acts"><button class="btn ghost" data-act="read" data-id="${id}">只预览</button><button class="btn ghost" data-act="nextpick" data-id="${id}" data-close="1">排到下周</button><button class="btn warn" data-act="abandonto" data-id="${id}">放弃当前并改学</button></div>`);
-}
-function vShort() {
-  const ds = doneSet();
-  const list = ARTS.filter(a => LIB_CAT === "全部" || a.cat === LIB_CAT);
-  return `<div class="sechead"><h2>短篇学习</h2><span class="muted">${shortDone().length}/20 已完成</span></div>
-  <p class="muted" style="font-size:12.5px;margin-top:-4px">20 篇约 250 词的原创短文，围绕 20 场 TED 演讲的主题写成。随时可读，读完做小测验得主题卡；想读完整演讲，在文章里点「导入这场演讲全文」。</p>
-  <div class="cattabs">${["全部"].concat(CATS).map(c => `<button class="${LIB_CAT === c ? "on" : ""}" data-act="cat" data-c="${c}">${c}${c !== "全部" ? " " + ARTS.filter(a => a.cat === c).length : ""}</button>`).join("")}</div>
-  <div class="libgrid">${list.map(a => {
-    const p = progOf(a.id), d = ds.has(a.id); const [c1] = CATCOL[a.cat];
-    return `<button class="acard" data-act="read" data-id="${a.id}">${cover({ id: a.id, title: a.title, cat: a.cat, st: "ted" })}
-    <span class="state">${d ? '<span class="tag g">已完成</span>' : ""}</span>
-    <span class="faint" style="font-size:11.5px">${a.cat} · ${esc(a.sub)}</span><h3>${esc(a.title)}</h3><span class="zh">${esc(a.titleZh)}</span>
-    <span class="meta"><span>约 ${a.words} 词</span><span>·</span><span>TED ${a.ted.year} · ${esc(a.ted.speaker)}</span>${p > 0 && !d ? `<span class="tag">${Math.round(p * 100)}%</span>` : ""}</span></button>`;
-  }).join("")}</div>`;
 }
 
 
@@ -2061,15 +1934,15 @@ async function impSave(push) {
   const src = (($("#impsrc") || {}).value || P.src || "").trim();
   const id = "u_" + Date.now().toString(36);
   const T = buildFromParas(P.paras, P.zhMode);
-  const meta = { id, title, cat: P.cat || "其他", src, speaker: P.speaker || "", stype: P.stype || "", at: Date.now(), quote: "" };
+  const meta = { id, title, cat: P.cat || "其他", src, speaker: P.speaker || "", stype: P.stype || "", board: P.board || "", at: Date.now(), quote: "" };
   TR[id] = T; meta.quote = pickQuote(T); ITEMS[id] = meta; regItem(meta);
   if (P.audio) { try { await idbPut(id, { blob: P.audio, name: P.audio.name, type: P.audio.type }); T.audio = { name: P.audio.name, type: P.audio.type, size: P.audio.size }; setTimeout(() => alnQueue(id), 800); } catch (e) { toast("音频保存失败：存储空间可能不足"); } }
   saveTR(); saveItems(); S.rmod = S.rmod || {}; S.rmod[id] = 1; impReset();
-  if (!push) { save(); go("jing"); toast("已加入精读库"); return; }
+  if (!push) { save(); go("jing"); toast("已放上书架"); return; }
   const cur = S.cur.art;
   if (cur && AMAP[cur] && !isDone(cur)) {
     save(); go("jing");
-    modal(`<h2>已加入精读库</h2><p class="muted">本周已有精读《${esc(AMAP[cur].title)}》（进度 ${Math.round(progOf(cur) * 100)}%）。要把新导入的《${esc(title)}》设为本周精读吗？</p>
+    modal(`<h2>已放上书架</h2><p class="muted">本周已有精读《${esc(AMAP[cur].title)}》（进度 ${Math.round(progOf(cur) * 100)}%）。要把新导入的《${esc(title)}》设为本周精读吗？</p>
     <div class="acts"><button class="btn ghost" data-act="nextpick" data-id="${id}" data-close="1">排到下周</button><button class="btn warn" data-act="abandonto" data-id="${id}">放弃当前，改学新的</button></div>`);
     return;
   }
@@ -2093,7 +1966,7 @@ function impPreview() {
     <div class="row"><label class="btn sm ghost fileb">选择音频 / 视频<input type="file" id="impaudio" accept="${AUD_ACCEPT}"></label>${P.audio ? '<button class="btn sm ghost" data-act="impaudioclear">移除</button>' : ""}</div>
     <div class="faint" style="font-size:11.5px">支持 MP3、M4A、AAC、WAV、FLAC、MP4、MOV 等；OGG / OPUS / WEBM 视设备而定，WMA、AMR 在 iPhone 上无法播放。</div>${P.warn ? `<div class="note">${esc(P.warn)}</div>` : ""}</div>
   <div class="prevtext">${P.paras.slice(0, 3).map(p => `<p>${p.t != null ? `<span class="pstamp num">${fmtT(p.t)}</span> ` : ""}${esc(p.s.join(" "))}</p>${p.zh ? `<p class="zh">${esc(p.zh)}</p>` : ""}`).join("")}${P.paras.length > 3 ? `<p class="faint">…… 共 ${P.paras.length} 段</p>` : ""}</div>
-  <div class="impacts"><button class="btn ghost" data-act="impsave" data-push="0">仅加入精读库</button><button class="btn" data-act="impsave" data-push="1">${I.spark}生成精读推送</button></div></div>`;
+  <div class="impacts"><button class="btn ghost" data-act="impsave" data-push="0">仅放上书架</button><button class="btn" data-act="impsave" data-push="1">${I.spark}生成精读推送</button></div></div>`;
 }
 
 /* ---------- v1.4: ZIP packages, HTML text, multi-file import ---------- */
@@ -2272,7 +2145,7 @@ function impAudioOnlyHTML() {
   const P = IMP; if (!P.audioOnly || !P.audio || P.paras) return "";
   const noAud = Object.values(ITEMS).filter(m => !(TR[m.id] && TR[m.id].audio)).sort((a, b) => b.at - a.at);
   return `<div class="panel impprev" id="s-aud"><div class="sechead" style="margin:0 0 8px"><h3>已选择音频</h3><span class="muted" style="font-size:12px">${esc(P.audio.name)} · ${(P.audio.size / 1048576).toFixed(1)} MB</span></div>
-  <p class="muted" style="font-size:13px;margin:0 0 10px">接下来二选一：再选英文原文，和这个音频一起生成新的精读；或者把它添加到精读库里已有的一篇。</p>
+  <p class="muted" style="font-size:13px;margin:0 0 10px">接下来二选一：再选英文原文，和这个音频一起生成新的精读；或者把它添加到书架上已有的一篇精读。</p>
   ${P.warn ? `<div class="note">${esc(P.warn)}</div>` : ""}
   <div class="row"><label class="btn fileb">${I.doc}选择英文原文<input type="file" id="imptextfor" accept="${IMP_ACCEPT}"></label><button class="btn ghost" data-act="impmode" data-x="paste" data-keepaud="1">${I.paste}粘贴英文原文</button></div>
   ${noAud.length ? `<div class="fld"><span>添加到已有精读</span><div class="topics">${noAud.slice(0, 12).map(m => `<button class="topic" data-act="audtoitem" data-id="${m.id}">${esc(m.title)}</button>`).join("")}</div></div>` : ""}</div>`;
@@ -2290,7 +2163,7 @@ function vImp() {
     <div class="row" style="justify-content:space-between;margin-top:8px">${P.src ? `<a class="btn sm ghost" href="${esc(P.src)}/transcript?language=en" target="_blank" rel="noopener">打开 TED 讲稿</a>` : "<span></span>"}<button class="btn" data-act="impparse">识别内容</button></div></div>`;
   if (P.mode === "rec") mid = `<div class="panel"><div class="muted" style="font-size:13px;margin-bottom:8px">点「讲稿」在 TED 官网全选复制，回来点「粘贴导入」。标题、分类和链接会自动填好。</div>${recList("粘贴导入")}</div>`;
   const status = P.busy ? `<div class="note" style="background:var(--soft);margin-top:12px">正在解压和识别内容…</div>` : P.err ? `<div class="note" id="imperr" style="background:color-mix(in srgb,var(--rose) 14%,transparent);margin-top:12px">${esc(P.err)}</div>` : "";
-  return `<div class="sechead"><h2>导入内容</h2></div>
+  return `<div class="sechead"><h2>手动导入</h2></div>
   <p class="muted" style="margin-top:-4px;font-size:13px">导入英文材料，一键生成精读推送。可以直接选一个 <b>ZIP 压缩包</b>（里面放英文原文、中文译文、MP3 音频，会自动识别），也可以单独选文本或音频，或一次多选几个文件。文本支持 TXT、HTML、PDF、Word（.docx）、字幕（SRT / VTT）。导入的内容只保存在这台设备上。</p>
   <button class="impcard alt" data-act="go" data-v="disc"><span class="ib">${I.find}</span><span class="it"><b>发现文章：按兴趣自动找长文</b><span>The Guardian 深度报道 · Wikipedia 优质条目 · AI 选文</span></span><span class="go">${I.down}</span></button>
   ${pickers}<div class="faint dropnote" style="font-size:12px;margin:-4px 0 8px">电脑上也可以把文件直接拖到这个页面。</div>${mid}${status}${!P.busy ? impAudioOnlyHTML() : ""}${P.paras && !P.busy ? impPreview() : ""}`;
@@ -2301,14 +2174,14 @@ const NAV_STACK = []; let NAV_CUR = null, NAV_BACKING = false;
 
 function navTarget() {
   while (NAV_STACK.length) { const e = NAV_STACK[NAV_STACK.length - 1]; if (e.v === "read" && (!e.r || !AMAP[e.r])) { NAV_STACK.pop(); continue; } return e; }
-  if (isSubView(VIEW)) return { v: VIEW === "read" ? (isUser(READ_ID) ? "jing" : "short") : VIEW === "imp" ? "jing" : LAST_TAB, fallback: true };
+  if (isSubView(VIEW)) return { v: VIEW === "read" || VIEW === "imp" || VIEW === "disc" ? "shelf" : VIEW === "prefs" || VIEW === "reward" || VIEW === "export" ? "me" : LAST_TAB, fallback: true };
   return null;
 }
 function canGoBack() { return !!navTarget(); }
 function navBack() {
   const t = navTarget(); if (!t) return false;
   if (!t.fallback) NAV_STACK.pop();
-  if (t.r) READ_ID = t.r; if (t.rt) REVIEW_TAB = t.rt;
+  if (t.r) READ_ID = t.r; if (t.rt) REVIEW_TAB = t.rt; if (t.sh) { const [a, b] = t.sh.split("|"); SHELF.tab = a; SHELF.open = b || null; } if (t.ps) PREFS_SEC_NEXT = t.ps;
   NAV_BACKING = true; try { go(t.v); } finally { NAV_BACKING = false; }
   if (t.y) { const y = t.y; requestAnimationFrame(() => window.scrollTo(0, y)); setTimeout(() => window.scrollTo(0, y), 60); }
   return true;
@@ -2589,7 +2462,7 @@ async function alnNext() {
   } catch (e) {
     if (e.message !== "cancel") { console.error(e); toast("对齐失败：" + (e.message === "timeout" ? "识别超时，请让 App 保持在前台后重试" : e.message), 6000); }
   } finally {
-    ALN.job = null; if (VIEW === "read" || VIEW === "jing" || VIEW === "practice") render(); else alnUI();
+    ALN.job = null; if (VIEW === "read" || VIEW === "practice") render(); else alnUI();
     setTimeout(alnNext, 300);
   }
 }
@@ -2676,7 +2549,7 @@ ${prev.length ? "不要与下面这些已有例句重复或雷同：\n" + prev.s
 function deepRec(key) { return AIC[deepId(key)] || null; }
 function deepSave(key, rec) { const id = deepId(key); AIC[id] = rec; putAI(id); }
 function aiDeepOpen(key, aid, si, m) {
-  if (!Cloud.sample) { toast("请先在「设置 → AI 模型」填写密钥"); return; }
+  if (!Cloud.sample) { toast("请先在「我的 → AI 模型与 API 接口」填写密钥"); return; }
   DEEP.key = key; DEEP.ctx = aid ? getS(aid, si, m) : null;
   const L = lx(key) || { w: key };
   modal(`<div class="aimod-h"><div><div class="aimod-w">${esc(L.w)}</div><div class="faint" id="aiph">${L.ph ? "/" + esc(L.ph) + "/" : ""}</div></div>
@@ -2760,7 +2633,7 @@ Object.assign(I, {
 
 /* ===== 1. study timer ===== */
 const TM_BLOCK = 900, TM_IDLE = 120, TM_GAP = 120;
-const TM_SKIP = new Set(["prefs", "export", "reward", "imp"]);
+const TM_SKIP = new Set(["prefs", "export", "reward", "imp", "me"]);
 const TM_COMBO = [1, 1.2, 1.4, 1.5];
 const TM_REW = { c: [20, 2], f: [10, 1], g: [30, 5], w: [120, 20] };
 const TM = { last: 0, input: Date.now(), iv: null, saveAt: 0, act: false, why: "", btn: "", live: "" };
@@ -2871,7 +2744,7 @@ async function aiAsk(msgs, o = {}) {
   return r.text;
 }
 const aiOK = () => !!Cloud.sample;
-function aiNeedKey() { return PWA ? `<div class="empty" style="margin:10px 0">AI 功能需要先在设置里填写你自己的大模型 API 密钥。<div style="margin-top:10px"><button class="btn sm" data-act="go" data-v="prefs" data-a="s-ai">去设置</button></div></div>` : `<div class="empty" style="margin:10px 0">AI 服务暂不可用，请稍后再试。</div>`; }
+function aiNeedKey() { return PWA ? `<div class="empty" style="margin:10px 0">AI 功能需要先在「我的 → AI 模型与 API 接口」填写你自己的大模型 API 密钥。<div style="margin-top:10px"><button class="btn sm" data-act="go" data-v="prefs" data-a="s-ai">去设置</button></div></div>` : `<div class="empty" style="margin:10px 0">AI 服务暂不可用，请稍后再试。</div>`; }
 
 /* learner profile (personalises every prompt) */
 const AP_LV = [["cet4", "四级水平"], ["cet6", "六级水平"], ["ielts6", "雅思 6–6.5"], ["ielts7", "雅思 7+"], ["pro", "接近专业 / 母语"]];
@@ -3151,7 +3024,7 @@ ${text}
 /* ===== 4. 回译练习 (back-translation, from the sentence drawer) ===== */
 const BT = { aid: null, si: 0, m: "", zh: "", busy: false, res: null, err: "", text: "" };
 async function btOpen(aid, si, m) {
-  if (!aiOK()) { toast(PWA ? "请先在「设置 → AI 模型」填写密钥" : "AI 服务暂不可用"); return; }
+  if (!aiOK()) { toast(PWA ? "请先在「我的 → AI 模型与 API 接口」填写密钥" : "AI 服务暂不可用"); return; }
   closeSheet(); const s = getS(aid, si, m); if (!s) return;
   Object.assign(BT, { aid, si, m: m || "", zh: s.zh && !s.zhPara ? s.zh : ((AIC["s_" + aid + "_" + (m === "t" ? "t" : "") + si] || {}).translation || (AIC["bz_" + aid + "_" + si] || "")), busy: false, res: null, err: "", text: "" });
   modal(`<div class="aimod-h"><div class="row" style="gap:10px"><span class="tmhicon">${I.swap}</span><div><b style="font-size:17px">回译练习</b><div class="faint" style="font-size:12px">看中文写英文，再和原句对比</div></div></div><button class="iconbtn" data-act="close" aria-label="关闭">${I.x}</button></div>${aiModelPick("coach") ? `<div class="aimdl">${aiModelPick("coach")}<span class="faint">对比批改用这个模型</span></div>` : ""}<div id="btbody" class="tmbody"></div>`, { cls: "aimod btmod" });
@@ -3269,7 +3142,7 @@ async function coachGo() {
   try {
     const v = await aiJson(`你是英语学习教练。下面是一位学习者在「TED 精读」App 里的真实学习数据。${profLine()}
 ${coachData()}
-请只根据这些数据做诊断，数据不足的地方直接说明，不要臆测。App 里可用的功能：本周精读、短篇学习、复习闪卡、单词/句子记忆库、周考、听力通读（现场原声）、口语跟读、AI 学伴（导读/问答/理解测验/复述批改）、回译练习、生词短文、学习计时与每周计划。
+请只根据这些数据做诊断，数据不足的地方直接说明，不要臆测。App 里可用的功能：本周精读、书架（精读与短篇）、复习闪卡、单词/句子记忆库、周考、听力通读（现场原声）、口语跟读、AI 学伴（导读/问答/理解测验/复述批改）、回译练习、生词短文、学习计时与每周计划。
 严格输出 JSON：{"headline":"一句话诊断（中文）","good":["做得好的地方（中文，引用数据）"],"weak":["需要改进的地方（中文，引用数据并说明原因）"],"plan":[{"when":"时间，如 每天 / 周一 / 本周内","task":"具体、可量化的任务","feature":"对应的 App 功能"}],"words":[{"w":"重点攻克的词","why":"原因或记忆方法（中文一句）"}],"confuse":[{"a":"易混词 A","b":"易混词 B","diff":"区别（中文一句）"}],"tip":"一个学习方法建议，并说明它为什么有效（中文）"}
 数量：good 1–3 条，weak 1–3 条，plan 4–6 条，words 不超过 5 个（只能从上面的数据里选），confuse 0–3 组（只在生词里确有易混词时给出）。`, { task: "coach", temp: 0.4, maxTokens: 2500, big: true });
     if (!v || !v.headline) throw { code: "parse", message: "返回内容缺少诊断" };
@@ -3298,11 +3171,6 @@ async function flashEx() {
 }
 
 /* ===== 6. views touched by v1.8 ===== */
-function vReview() {
-  const due = dueCards().length;
-  const tab = REVIEW_TAB;
-  return `<div class="seg wide" role="tablist" style="margin-bottom:14px"><button data-act="rtab" data-x="mem" class="${tab === "mem" ? "on" : ""}">记忆库 <span class="num faint">${Object.keys(VOC).length}</span>${due ? `<i class="tbdot num" style="position:static;margin-left:4px">${due}</i>` : ""}</button><button data-act="rtab" data-x="ai" class="${tab === "ai" ? "on" : ""}">${I.spark}AI 复习</button><button data-act="rtab" data-x="exam" class="${tab === "exam" ? "on" : ""}">考试</button></div>${tab === "mem" ? vMem() : tab === "ai" ? vAIRev() : vExam()}`;
-}
 
 function aiProfPrefs() { return `<div class="setrow col" id="s-aiprof"><div class="l"><b>AI 学习档案</b><span>所有 AI 功能都会按这里的水平和偏好来讲解、出题、造句</span></div>${aiProfHTML()}</div>`; }
 function tmPrefs() { const t = tmS(); return `<div class="setrow" id="s-plan"><div class="l"><b>学习计划</b><span>每周 ${t.plan.days} 天 · 每天 ${t.plan.mins} 分钟 · 点顶栏的计时按钮可修改并领取奖励</span></div><button class="btn sm ghost" data-act="timer">${I.timer}打开计时</button></div>`; }
@@ -3794,7 +3662,7 @@ function aiModelOpts(list, curId, suf) {
   const rank = p => p.kit && KIT_IDS[p.id] ? AI_TIER[KIT_IDS[p.id][1]] : 5;
   const lab = p => { const k = p.kit && KIT_IDS[p.id]; return (k ? AI_KIT[k[0]][k[1] + "N"] + " · " + (p.model || "") : p.name || p.model || "模型") + (suf ? suf(p) : ""); };
   const grp = (pv, n) => { const L = list.filter(p => aiPv(p) === pv).sort((a, b) => rank(a) - rank(b));
-    if (!L.length) return pv === "x" ? "" : `<optgroup label="${n}"><option value="" disabled>${n}：未填密钥（设置 → AI 模型）</option></optgroup>`;
+    if (!L.length) return pv === "x" ? "" : `<optgroup label="${n}"><option value="" disabled>${n}：未填密钥（我的 → AI 模型）</option></optgroup>`;
     return `<optgroup label="${n}">${L.map(p => `<option value="${p.id}" ${curId === p.id ? "selected" : ""}>${esc(lab(p))}</option>`).join("")}</optgroup>`; };
   return grp("ds", "DeepSeek") + grp("gm", "Gemini") + grp("x", "其他");
 }
@@ -3945,18 +3813,30 @@ window.addEventListener("storage", e => {
 function go(v, anchor) {
   if (ALIAS[v]) { anchor = anchor || ALIAS[v][1]; v = ALIAS[v][0]; }
   if (!VIEWNAMES.has(v)) v = "home";
+  if (v === "jing" || v === "short") { SHELF.tab = v; SHELF.open = null; v = "shelf"; }
+  if (v === "shelf" && anchor && /^sh-/.test(anchor)) { SHELF.tab = anchor.slice(3); SHELF.open = null; anchor = null; }
+  if (v === "prefs") PREFS_SEC = PREFS_ANCH[anchor] || (anchor ? "all" : PREFS_SEC_NEXT || "all"), PREFS_SEC_NEXT = null;
+  if (v === "review" && anchor === "s-ai") { REVIEW_TAB = "ai"; anchor = null; }
+  if (VIEW !== v && TABV.has(VIEW)) TABY[VIEW] = window.scrollY;
   if (v === "read" && (!READ_ID || !AMAP[READ_ID])) READ_ID = S.cur.art || ARTS[0].id;
-  if (v === "review" && anchor) REVIEW_TAB = EXAM_ANCH.has(anchor) ? "exam" : "mem";
+  if (v === "review" && anchor) { REVIEW_TAB = EXAM_ANCH.has(anchor) ? "exam" : "mem"; if (anchor === "s-words" || anchor === "s-sents") FOLD.add(anchor); }
   if (tabOf(v) && !isSubView(v)) LAST_TAB = v;
   clearTimeout(clickT); clickT = null; clearTimeout(lpT);
   const prev = Object.assign({}, NAV_CUR || { v: VIEW, r: VIEW === "read" ? READ_ID : null, rt: REVIEW_TAB }, { y: window.scrollY });
   VIEW = v; closeMenus(); closeSheet(); if (!modalLock) closeModal(true);
-  NAV_CUR = { v, r: v === "read" ? READ_ID : null, rt: REVIEW_TAB };
-  const moved = prev && (prev.v !== NAV_CUR.v || prev.r !== NAV_CUR.r);
+  if (v === "read") markSeen(READ_ID);
+  NAV_CUR = { v, r: v === "read" ? READ_ID : null, rt: REVIEW_TAB, sh: v === "shelf" ? SHELF.tab + "|" + (SHELF.open || "") : null, ps: v === "prefs" ? PREFS_SEC : null };
+  const moved = prev && (prev.v !== NAV_CUR.v || prev.r !== NAV_CUR.r || prev.sh !== NAV_CUR.sh || prev.ps !== NAV_CUR.ps);
   if (!NAV_BACKING && moved) { NAV_STACK.push(prev); if (NAV_STACK.length > 40) NAV_STACK.shift(); }
   try { if (!NAV_BACKING && moved) history.pushState({ t: ++HIDX }, "", "#" + v); else history.replaceState({ t: HIDX }, "", "#" + v); } catch (e) {}
-  render(); window.scrollTo(0, 0);
+  render(); window.scrollTo(0, TAB_TAP && TABV.has(v) ? TABY[v] || 0 : 0); TAB_TAP = 0;
   if (anchor) setTimeout(() => doSub(v, anchor), 30);
+}
+/* v1.15：每个底栏页记住自己的滚动位置；再点一次当前页的底栏按钮回到顶部（iOS 习惯） */
+const TABV = new Set(["home", "shelf", "review", "practice", "me"]), TABY = {}; let TAB_TAP = 0;
+function tabGo(v) {
+  if (VIEW === v && TABV.has(v)) { if (v === "shelf" && SHELF.open) { SHELF.open = null; render(); } window.scrollTo({ top: 0, behavior: S.set.motion ? "smooth" : "auto" }); return; }
+  TAB_TAP = 1; go(v);
 }
 let HIDX = 0; try { history.replaceState({ t: 0 }, "", location.href); } catch (e) {}
 function histKeep() { try { history.pushState({ t: ++HIDX }, "", "#" + VIEW); } catch (e) {} }
@@ -4010,7 +3890,7 @@ async function aiWord(key, aid, si, m) {
   } catch (e) { if (box) box.innerHTML = `<div class="ai muted">${esc(aiErr(e))}</div>`; if (btn) btn.disabled = false; }
 }
 function itemDelete(id) {
-  delete ITEMS[id]; delete TR[id]; delete TXC[id]; delete AMAP[id];
+  delete ITEMS[id]; delete TR[id]; delete TXC[id]; delete AMAP[id]; if (S.seen) delete S.seen[id];
   ["tprog", "mdone", "rmod"].forEach(f => { if (S[f]) delete S[f][id]; });
   if (S.cur.art === id) S.cur.art = null; if (S.nextPick === id) S.nextPick = null;
   S.abandoned = S.abandoned.filter(x => x !== id); S.done = S.done.filter(x => x.a !== id);
@@ -4028,20 +3908,6 @@ function cardType(v) {
   if (b >= 4 && /^[a-z][a-z'-]{2,}$/i.test(L.w)) return "spell";
   if (b >= 2) { const s = v.a && AMAP[v.a] ? vSent(v) : null; if (s && s.toks && s.toks.some(t => t[1] === v.k)) return "cloze"; }
   return "rec";
-}
-function vMem() {
-  const all = Object.values(VOC), vs = all.filter(v => lx(v.k));
-  if (FULL && !DICT && all.length > vs.length) { ensureDict().then(() => { if (VIEW === "review" && REVIEW_TAB === "mem" && !FL) render(); }).catch(() => {}); return `<div class="sechead"><h2>记忆库</h2></div><div class="empty">正在载入词典…</div>`; }
-  vs.sort(MEMSORT === "az" ? (a, b) => a.k.localeCompare(b.k) : MEMSORT === "freq" ? (a, b) => b.n - a.n : (a, b) => b.l - a.l);
-  const ss = Object.entries(SEN).filter(([, v]) => AMAP[v.a] && (v.m !== "t" || hasTR(v.a))).sort((a, b) => b[1].l - a[1].l);
-  const due = dueCards().length;
-  return `<div class="sechead"><h2>记忆库</h2><span class="muted">单词 ${vs.length} · 句子 ${ss.length}</span></div>
-  <div class="panel row" style="justify-content:space-between" id="s-flash"><div><b>今日待复习 ${due} 个</b><div class="muted" style="font-size:12.5px">认识的词按 1、3、7、14、30、60、120 天的间隔再出现；越熟练卡片越难：认词 → 原句填空 → 拼写。阅读时再次查到、考试答错的词会自动回到今天的复习。</div></div><button class="btn" data-act="flash" ${due ? "" : "disabled"}>开始强化复习</button></div>
-  <div id="flashbox"></div>
-  <div class="sec" id="s-words"><div class="sechead"><h2>单词</h2><div class="seg"><button class="${MEMSORT === "recent" ? "on" : ""}" data-act="msort" data-m="recent">最近</button><button class="${MEMSORT === "freq" ? "on" : ""}" data-act="msort" data-m="freq">次数</button><button class="${MEMSORT === "az" ? "on" : ""}" data-act="msort" data-m="az">A–Z</button></div></div>
-  ${vs.length ? `<div class="wlist">${vs.map(v => { const L = lx(v.k); return `<button class="witem" data-act="memword" data-k="${esc(v.k)}"><span class="top"><b>${esc(L.w)}</b><span class="faint" style="font-size:12px">/${esc(L.ph)}/</span></span><span class="m">${esc((L.tr[0] || "").slice(0, 34))}</span><span class="f">${esc(AMAP[v.a] ? AMAP[v.a].titleZh : v.src === "exam" ? "考试错题" : "")} · 点击 ${v.n} 次 · 熟练度 ${v.box || 0}/${SRS_MAX}</span></button>`; }).join("")}</div>` : '<div class="empty">阅读时点击不认识的单词，它们会自动收进这里。</div>'}</div>
-  <div class="sec" id="s-sents"><div class="sechead"><h2>句子</h2></div>
-  ${ss.length ? `<div class="slist">${ss.map(([id, v]) => { const s = getS(v.a, v.s, v.m); if (!s) return ""; return `<button class="sitem" data-act="memsent" data-a="${v.a}" data-s="${v.s}" data-m="${v.m || ""}">${esc(s.en)}${s.zh && !s.zhPara ? `<div class="zh">${esc(s.zh)}</div>` : `<div class="zh">${esc(AMAP[v.a].titleZh)} · 精读全文</div>`}</button>`; }).join("")}</div>` : '<div class="empty">双击或长按句子中的单词，句子解析会保存在这里。</div>'}</div>`;
 }
 function startFlash() {
   if (FULL && !DICT) { ensureDict().then(startFlash).catch(() => toast("词典加载失败")); return; }
@@ -4208,6 +4074,7 @@ function tmAdd(t, dt, now) {
   if (!t.run) t.run = { s: now, last: now, act: 0, b: 0 };
   const k = todayK();
   t.run.act += dt; t.run.last = now; t.day[k] = (t.day[k] || 0) + dt; t.tot += dt; t.best = Math.max(t.best, t.run.act);
+  if (VIEW === "read" && READ_ID && S.seen && S.seen[READ_ID]) S.seen[READ_ID][3] = (S.seen[READ_ID][3] || 0) + dt;
   while (t.run.act >= (t.run.b + 1) * TM_BLOCK) { t.run.b++; tmPush("c", t.run.b); toast(t.run.b === 1 ? "连续学习满 15 分钟，奖励已可领取" : `连续第 ${t.run.b} 个 15 分钟，专注加成 ×${tmCombo(t.run.b)}`); }
   tmCheckGoals(t);
 }
@@ -4761,7 +4628,7 @@ async function dRun() {
   const boards = d.b.map(id => DBMAP[id]).filter(Boolean);
   if (!boards.length) { toast("先选至少一个兴趣板块"); return; }
   const directB = boards.filter(b => !b.ai), aiB = boards.filter(b => b.ai);
-  if (aiB.length && !aiOK()) { DS.warn = []; if (!directB.length) { toast("「" + aiB.map(b => b.n).join("、") + "」需要 AI 联网搜索，请先在设置里添加 Gemini 或 Claude"); return; } }
+  if (aiB.length && !aiOK()) { DS.warn = []; if (!directB.length) { toast("「" + aiB.map(b => b.n).join("、") + "」需要 AI 联网搜索，请先在「我的 → AI 模型与 API 接口」添加 Gemini 或 Claude"); return; } }
   if (!directB.length) { dExpand(true); return; }
   if (!d.src.gu && !d.src.wp && !d.src.ws) { toast("至少开启一个直接检索来源"); DS.setOpen = true; render(); return; }
   const sig = dPrep(boards);
@@ -4788,7 +4655,7 @@ async function dRun() {
     d.last = { at: Date.now(), items: picks, ai: 0 };
     dStep("", "ok"); DS.busy = false; dscSave();
     const needAI = boards.some(b => b.ai), few = picks.length < 5;
-    if (needAI && !aiOK()) DS.warn.push("「" + aiB.map(b => b.n).join("、") + "」只能靠 AI 联网搜索：在设置 → AI 模型里添加 Gemini 或 Claude后再试。");
+    if (needAI && !aiOK()) DS.warn.push("「" + aiB.map(b => b.n).join("、") + "」只能靠 AI 联网搜索：在「我的 → AI 模型与 API 接口」添加 Gemini 或 Claude 后再试。");
     if (d.auto && aiOK() && (few || needAI)) { DS.warn.push(few ? "直接检索只找到 " + picks.length + " 篇，已自动用 AI 深度搜索。" : "「" + boards.filter(b => b.ai).map(b => b.n).join("、") + "」需要 AI 联网搜索，已自动开始。"); render(); return dExpand(true); }
     if (!picks.length) DS.err = "直接检索没有找到够长的新文章" + (aiOK() ? "，可以点「AI 深度搜索」" : "，换几个板块或关键词再试");
   } catch (e) {
@@ -4802,7 +4669,7 @@ async function dExpand(chained) {
   const d = dsc(); if (DS.busy && !chained) return;
   const boards = d.b.map(id => DBMAP[id]).filter(Boolean);
   if (!boards.length) { toast("先选至少一个兴趣板块"); return; }
-  if (!aiOK()) { toast("AI 深度搜索需要先在设置里添加 AI 模型"); return; }
+  if (!aiOK()) { toast("AI 深度搜索需要先在「我的 → AI 模型与 API 接口」添加 AI 模型"); return; }
   const keepWarn = DS.warn.slice(), sig = dPrep(boards); DS.warn = keepWarn; DS.ai = 1;
   const prev = ((d.last || {}).items || []).slice(), known = dKnown();
   let add = []; DS.webErr = "";
@@ -4844,7 +4711,7 @@ async function dExpand(chained) {
       if (AI_RT.fb && Date.now() - AI_RT.fb.at < 300000) DS.warn.push(AI_RT.fb.from + " 不可用，已自动改用 " + AI_RT.fb.to + "。");
     }
     if (!dWebOK() || (DS.webErr && !add.length)) {   // v1.13：能联网时不再额外补充检索（控制额度）；只有联网搜索整个失败才用 AI 规划检索词兜底
-      if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Gemini 或 DeepSeek），可在设置 → AI 模型 → 一键配置里填密钥。");
+      if (boards.some(b => b.ai) && !dWebOK()) DS.warn.push("雅思托福阅读、X 长文需要能联网的模型（Gemini 或 DeepSeek），可在「我的 → AI 模型与 API 接口 → 一键配置」里填密钥。");
       if (dWebOK()) DS.warn.push("联网搜索没成功，改用 AI 规划检索词，在 The Guardian、Wikipedia、Wikisource 里找。");
       const directB = boards.filter(b => !b.ai);
       if (directB.length) try {   // 补充检索出错时保留已经联网找到的文章
@@ -4956,7 +4823,7 @@ async function dImport(k) {
   const b = DBMAP[it.b] || {};
   const R = dReaders(), canRead = !!(R.ds || R.gm);
   const manual = why => {
-    impReset({ mode: "paste", titleLocked: true, title: it.title, src: it.url, cat: b.cat || "其他", speaker: it.pub || it.by || "", stype: it.st || "web" });
+    impReset({ mode: "paste", titleLocked: true, title: it.title, src: it.url, cat: b.cat || "其他", speaker: it.pub || it.by || "", stype: it.st || "web", board: b.n || "" });
     go("imp"); try { window.open(it.url, "_blank", "noopener"); } catch (e) {}
     toast((why ? why + "。" : "") + "在打开的网页里全选复制正文，回到这里粘贴后点「识别内容」");
   };
@@ -4966,7 +4833,7 @@ async function dImport(k) {
     const [r] = await Promise.all([it.src === "web" ? dWebFull(it).catch(e => { e.web = 1; throw e; }) : dFullText(it), ensureFull()]);
     if (!r || r.paras.length < 3) throw new Error("没有取到正文");
     const c = dCap(r.paras, d.cap);
-    impReset({ mode: "disc", titleLocked: true, title: (r.title || it.title).slice(0, 80), src: it.url, cat: b.cat || "其他", speaker: r.by || "", name: DSRC[it.src], stype: it.st });
+    impReset({ mode: "disc", titleLocked: true, title: (r.title || it.title).slice(0, 80), src: it.url, cat: b.cat || "其他", speaker: r.by || "", name: DSRC[it.src], stype: it.st, board: b.n || "" });
     IMP.raw = c.paras.join("\n\n"); IMP.kind = "text"; impPrep();
     IMP.dnote = r.lic + (c.cut ? `。原文约 ${c.all} 词，已按「导入上限」截取前 ${c.cut} 词（在段落处截断）；可在发现页「来源与设置」里改成「全文」。` : "。");
     if (!d.seen.includes(it.url)) d.seen.push(it.url); if (d.last) { d.last.items = d.last.items.filter(x => x.k !== it.k); if (d.last.prev) d.last.prev = d.last.prev.filter(x => x.k !== it.k); } dscSave();
@@ -5019,7 +4886,7 @@ function vDisc() {
   const seg2 = (k, opts, cur) => `<div class="seg">${opts.map(([v, t]) => `<button class="${String(cur) === String(v) ? "on" : ""}" data-act="dai2" data-k="${k}" data-v="${v}">${t}</button>`).join("")}</div>`;
   const nN = clampN(d.n || 4, 3, 5), bud = DBUD[d.bud] ? d.bud : "std";
   const modeSeg = `<div class="seg dmode" role="tablist"><button class="${aiM ? "" : "on"}" data-act="dmode" data-v="direct" aria-pressed="${!aiM}">${I.find}直接搜索<em>不用 AI · 免费</em></button><button class="${aiM ? "on" : ""}" data-act="dmode" data-v="ai" aria-pressed="${aiM}">${I.spark}AI 深度搜索<em>联网 · 可限定来源</em></button></div>`;
-  const aiPanel = !aiM ? "" : !aiOK() ? `<div class="note">AI 深度搜索需要先在<button class="linkbtn" data-act="go" data-v="prefs" data-a="s-ai">设置 → AI 模型</button>里填 Gemini 或 DeepSeek 密钥。</div>` : `<div class="daipanel">
+  const aiPanel = !aiM ? "" : !aiOK() ? `<div class="note">AI 深度搜索需要先在<button class="linkbtn" data-act="go" data-v="prefs" data-a="s-ai">我的 → AI 模型与 API 接口</button>里填 Gemini 或 DeepSeek 密钥。</div>` : `<div class="daipanel">
     <label class="aiq"><span>搜索模型</span><select data-dwm="1" aria-label="联网搜索用的模型">${wps.length ? aiModelOpts(wps.map(p => aiIsDS(p) ? Object.assign({}, p, { kit: 0, name: "deepseek-flash · 官方联网搜索" }) : p), wcur && wcur.id) : `<option value="">没有能联网的模型</option>`}</select></label>
     ${aiModelPick("disc", "评分模型")}
     <div class="drow"><span>给我几篇</span>${seg2("n", [[3, "3 篇"], [4, "4 篇"], [5, "5 篇"]], nN)}</div>
@@ -5050,7 +4917,8 @@ function vDisc() {
       ${d.seen.length ? `<div class="row" style="margin-top:8px"><span class="faint" style="font-size:12px">已隐藏 ${d.seen.length} 篇读过 / 不感兴趣的文章</span><button class="linkbtn" data-act="dseenclr">恢复显示</button></div>` : ""}
     </details>
   </div>
-  <div class="sec" id="s-dres">${dResHTML()}</div>`;
+  <div class="sec" id="s-dres">${dResHTML()}</div>
+  <div class="sec" id="s-rec"><div class="fold grp ${FOLD.has("s-rec") ? "open" : ""}"><button class="foldh big" data-act="fold" data-k="s-rec" aria-expanded="${FOLD.has("s-rec")}"><span class="itile" style="--t:#D9362B">${I.ear}</span><span class="ir"><b>推荐演讲 · 20 场 TED</b><span class="fprev">打开讲稿复制全文，再点「导入」粘贴，就能精读整场演讲</span></span><span class="ich">${I.chev}</span></button><div class="foldb">${recList("导入")}</div></div></div>`;
 }
 function homeDiscHTML() {
   if (!FULL) return "";
@@ -5120,7 +4988,8 @@ document.addEventListener("click", e => {
   const act = t.dataset.act, ds = t.dataset;
   if (!t.closest(".menu") && act !== "more") closeMenus();
   switch (act) {
-    case "go": closeModal(true); closeSheet(); go(ds.v, ds.a); break;
+    case "go": closeModal(true); closeSheet(); if (ds.sec) PREFS_SEC_NEXT = ds.sec; go(ds.v, ds.a); break;
+    case "tab": closeModal(true); closeSheet(); tabGo(ds.v); break;
     case "sub": closeMenus(); if (VIEW !== ds.v) go(ds.v, ds.a); else doSub(ds.v, ds.a); break;
     case "toc": tocMenu(t); break;
     case "more": case "screen": moreMenu(t); break;
@@ -5177,7 +5046,7 @@ document.addEventListener("click", e => {
     case "flash": startFlash(); break;
     case "flip": if (e.target.closest("[data-act=say]")) break; FL.flip = !FL.flip; drawFlash(); break;
     case "fl": rateFlash(+ds.r); break;
-    default: if (!act18(act, ds, t, e) && !act19(act, ds, t, e)) act20(act, ds, t, e); break;
+    default: if (!act115(act, ds, t, e) && !act18(act, ds, t, e) && !act19(act, ds, t, e)) act20(act, ds, t, e); break;
     case "pplay": if (PR_SRC === "t" && hasTR(PR_ID) && TR[PR_ID].audio) { if (AUD.el && !AUD.el.paused && AUD.aid === PR_ID) { AUD.el.pause(); t.innerHTML = I.play; } else { playAt(PR_ID, Math.max(0, AUD.aid === PR_ID ? AUD.last : 0)); t.innerHTML = I.pause; } break; } if (PLAY) stopSpeak(); else playFrom(0); break;
     case "pstop": stopSpeak(); $$(".pl").forEach(b => b.classList.remove("on")); break;
     case "pfrom": stopSpeak(); playFrom(+ds.i); break;
@@ -5259,9 +5128,409 @@ document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.bod
 document.addEventListener("drop", e => { document.body.classList.remove("dragging"); if (VIEW !== "imp" || !FULL) return; e.preventDefault(); const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []); if (fs.length) impFromFiles(fs); });
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if ((VIEWNAMES.has(h) || ALIAS[h]) && h !== VIEW) go(h); });
 
+/* =====================================================================
+   v1.15 —— 功能整合：底栏「今日 / 书架 / 复习 / 听说 / 我的」
+   · 今日：今日任务、本周精读、本周读物、本周考试、学习足迹
+   · 书架：精读 + 短篇，按板块摆放；每本书的封面按书名生成（6 套版式可选）
+   · 复习 / 听说：功能不变，重新排版
+   · 我的：阅读历史、AI 接口、主题与设置
+   · 迷你播放器浮在底栏上方，按底栏实际高度定位，不再互相遮挡
+   ===================================================================== */
+Object.assign(I, {
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.2" r="3.8"/><path d="M4.5 20.5c1.2-3.9 4.2-6 7.5-6s6.3 2.1 7.5 6"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5l6.5 6.5-6.5 6.5"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 12.5l4.2 4.2 8.8-9.4"/></svg>',
+  loop1: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5V10a3 3 0 0 1 3-3h12.5l-3-3"/><path d="M20 12.5V14a3 3 0 0 1-3 3H4.5l3 3"/><path d="M11.2 10.2l1.6-1v5.6"/></svg>',
+  follow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 9.5L6.5 12l-3 2.5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-1 .8-1.6 1.8-1.6h2.2a3.8 3.8 0 0 0 3.8-3.8C20.5 6.6 16.7 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1.2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7.6" r="1.2" fill="currentColor" stroke="none"/></svg>',
+  text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18l4.5-11L12 18M4.6 14h5.8"/><path d="M14 18l3-7.5 3 7.5M15 15.5h4"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l7.5 3v6c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9V6z"/><path d="M9 12l2.2 2.2L15.5 10" stroke-linecap="round"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg>',
+  person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16c.6-1.6 1.8-2.4 3.2-2.4s2.6.8 3.2 2.4M14.5 10h3.5M14.5 13.5h3"/></svg>',
+});
+
+/* ---------- 共享状态 ---------- */
+let SHELF = { tab: "jing", by: "src", open: null };
+let PREFS_SEC = "all", PREFS_SEC_NEXT = null;
+const PREFS_ANCH = { "s-ai": "ai", "s-aiprof": "aiprof", "s-backup": "data", "s-app": "app", "s-plan": "all", "s-read": "read" };
+const PREFS_T = { all: "设置", read: "外观与阅读", ai: "AI 模型与接口", aiprof: "AI 学习档案", data: "数据与备份", app: "关于 App" };
+const prefsTitle = () => PREFS_T[PREFS_SEC] || "设置";
+const FOLD = new Set();   // 复习页展开的分组：s-words / s-sents（默认折叠）
+let HIST_F = "all", HIST_ALL = false, MEM_F = "all";
+
+/* ---------- 底栏 / 播放条高度：所有浮层据此定位，避免互相遮挡 ---------- */
+let DOCK_RO = null;
+function dockMeasure() {
+  const r = document.documentElement, mode = r.dataset.mode, el = mode === "S" ? $("#bottombar") : $("#membar");
+  let h = 0;
+  if (el) { const cs = getComputedStyle(el); if (cs.display !== "none") h = el.offsetHeight + (parseFloat(cs.bottom) || 0); }
+  r.style.setProperty("--dockh", Math.round(h) + "px");
+  const ab = $("#abar"); r.style.setProperty("--abh", ab ? Math.round(ab.offsetHeight + 10) + "px" : "0px");
+  if (!DOCK_RO && window.ResizeObserver) { DOCK_RO = new ResizeObserver(() => dockMeasure()); ["#bottombar", "#membar"].forEach(s => { const x = $(s); if (x) DOCK_RO.observe(x); }); }
+  if (DOCK_RO && ab && !ab._ro) { ab._ro = 1; DOCK_RO.observe(ab); }
+}
+window.addEventListener("resize", () => dockMeasure());
+
+/* ---------- 阅读记录：每篇 [首次打开, 最近打开, 打开次数, 阅读秒数] ---------- */
+function seenMap() {
+  const m = S.seen || (S.seen = {});
+  if (!S.seenInit) {   // 升级到 v1.15 时，用已有记录补一份：读完的日期、本周精读、读过一部分的精读（按导入时间）
+    S.seenInit = 1;
+    const at = k => parseD(k).getTime() + 12 * 3600e3;
+    S.done.forEach(d => { if (AMAP[d.a] && d.d) { const t = at(d.d), e = m[d.a]; if (!e) m[d.a] = [t, t, 1, 0]; else e[1] = Math.max(e[1], t); } });
+    Object.values(ITEMS).forEach(it => { if (!m[it.id] && progOf(it.id) > 0) m[it.id] = [it.at, it.at, 1, 0]; });
+    if (S.cur.art && AMAP[S.cur.art] && progOf(S.cur.art) > 0) { const t = Math.max(at(S.cur.weekStart), (m[S.cur.art] || [0, 0])[1]); m[S.cur.art] = m[S.cur.art] || [t, t, 1, 0]; m[S.cur.art][1] = t; }
+  }
+  return m;
+}
+function markSeen(id) {
+  if (!id || !AMAP[id]) return;
+  const m = seenMap(), now = Date.now(), e = m[id] || (m[id] = [now, 0, 0, 0]);
+  if (now - e[1] > 30 * 60e3) e[2]++;
+  e[1] = now;
+  const ks = Object.keys(m); if (ks.length > 400) ks.sort((a, b) => m[a][1] - m[b][1]).slice(0, ks.length - 400).forEach(k => delete m[k]);
+  save();
+}
+function seenList(kind) {
+  const m = seenMap();
+  return Object.keys(m).filter(id => AMAP[id] && (!kind || kind === "all" || (kind === "jing") === isUser(id))).map(id => ({ id, f: m[id][0], l: m[id][1], n: m[id][2], s: m[id][3] || 0 })).sort((a, b) => b.l - a.l);
+}
+/* 本周：与「本周精读」「本周考试」同一个学习周；学习周失效时按自然周（周一起） */
+function wkRange() { const wd = weekDay(), s = wd >= 0 && wd < 7 ? S.cur.weekStart : wkStart(todayK()); return { s, e: addDays(s, 6), t0: parseD(s).getTime() }; }
+const fmtMin = sec => { const m = Math.round(sec / 60); return m < 60 ? m + " 分钟" : (m / 60).toFixed(m < 600 ? 1 : 0).replace(/\.0$/, "") + " 小时"; };
+function whenLabel(ts, long) {
+  if (!ts) return "";
+  const d = new Date(ts), k = dkey(d), t = todayK(), dd = diffDays(k, t), hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  return dd === 0 ? (long ? "今天 " : "") + hm : dd === 1 ? "昨天 " + hm : dd < 7 ? "周" + WK[d.getDay()] : (d.getMonth() + 1) + "月" + d.getDate() + "日";
+}
+
+/* ---------- 书本封面：配色来自主题分类 + 书名哈希；版式 6 套，可整体指定或自动混搭 ---------- */
+const COVER_T = ["classic", "modern", "mag", "label", "water", "band"];
+const COVERS = [["auto", "自动混搭", "每本书按书名换一种版式，整排书都不一样"], ["classic", "经典", "布面烫金框，衬线书名居中"], ["modern", "现代", "几何色块，无衬线书名"], ["mag", "杂志", "大字标题，斜向渐变"], ["label", "标签", "布纹封面，中间贴书名签"], ["water", "水彩", "柔和晕染，大量留白"], ["band", "腰封", "左侧竖排主题色带"]];
+function hex2hsl(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l];
+  const d = mx - mn, s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+function hsl2hex(h, s, l) {
+  h = ((h % 360) + 360) % 360; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return "#" + [f(0), f(8), f(4)].map(x => Math.round(x * 255).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+function bookPal(cat, h) {
+  const [H, S0] = hex2hsl((CATCOL[cat] || CATCOL["其他"])[0]), hh = H + ((h % 9) - 4) * 8, sv = Math.min(.6, Math.max(.26, S0 + (((h >>> 4) % 5) - 2) * .06));
+  return { d: hsl2hex(hh, sv, .25 + ((h >>> 8) % 4) * .025), m: hsl2hex(hh, sv, .43), l: hsl2hex(hh, sv * .75, .8), p: hsl2hex(hh, .22, .945), x: hsl2hex(hh + 165 + (h >>> 12) % 50, .5, .6), g: hsl2hex(42 + (h >>> 16) % 10, .55, .7) };
+}
+function bookTpl(h) { const k = S.set.cover || "auto"; return COVER_T.includes(k) ? k : COVER_T[h % COVER_T.length]; }
+function bookArt(t, P, h, uid) {
+  const r = k => ((h >>> k) & 255) / 255;
+  switch (t) {
+    case "classic": return `<rect width="120" height="180" fill="${P.d}"/><rect width="120" height="180" fill="url(#${uid}t)" opacity=".5"/><rect x="9" y="9" width="102" height="162" rx="2" fill="none" stroke="${P.g}" stroke-width="1.5"/><rect x="13" y="13" width="94" height="154" rx="1" fill="none" stroke="${P.g}" stroke-width=".6" opacity=".75"/><path d="M60 140l5 5-5 5-5-5z" fill="${P.g}"/><path d="M36 145h16M68 145h16" stroke="${P.g}" stroke-width=".8"/><defs><pattern id="${uid}t" width="3" height="3" patternUnits="userSpaceOnUse"><path d="M0 3L3 0" stroke="#000000" stroke-width=".35" opacity=".35"/></pattern></defs>`;
+    case "modern": { const cx = 30 + r(0) * 60, cy = 30 + r(8) * 22, R = 22 + r(16) * 12, rl = r(4) > .5; return `<rect width="120" height="180" fill="${P.p}"/><circle cx="${cx}" cy="${cy}" r="${R}" fill="${P.m}"/><rect x="${rl ? 0 : 64}" y="${14 + r(12) * 18}" width="56" height="${24 + r(20) * 20}" fill="${P.d}" opacity=".92"/><circle cx="${rl ? 96 - r(2) * 20 : 24 + r(2) * 20}" cy="${50 + r(10) * 22}" r="${6 + r(18) * 6}" fill="${P.x}"/><rect x="0" y="174" width="120" height="6" fill="${P.d}"/>`; }
+    case "mag": { let l = ""; for (let i = 0; i < 5; i++) l += `<line x1="${-20 + i * 34 + r(i) * 10}" y1="180" x2="${60 + i * 34}" y2="0" stroke="#FFFFFF" stroke-width="${i % 2 ? .6 : 1.6}" opacity=".14"/>`; return `<defs><linearGradient id="${uid}g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${P.m}"/><stop offset="1" stop-color="${P.d}"/></linearGradient></defs><rect width="120" height="180" fill="url(#${uid}g)"/>${l}<circle cx="${100 - r(6) * 30}" cy="${150 - r(14) * 30}" r="${30 + r(22) * 16}" fill="${P.x}" opacity=".28"/>`; }
+    case "label": return `<rect width="120" height="180" fill="${P.m}"/><rect width="120" height="180" fill="url(#${uid}l)"/><rect x="17" y="54" width="86" height="72" rx="4" fill="${P.p}"/><rect x="20" y="57" width="80" height="66" rx="2.5" fill="none" stroke="${P.d}" stroke-width=".7" opacity=".55"/><defs><pattern id="${uid}l" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 4L4 0M-1 1L1 -1M3 5L5 3" stroke="#FFFFFF" stroke-width=".5" opacity=".18"/></pattern></defs>`;
+    case "water": { const b = (x, y, R, c, i) => `<radialGradient id="${uid}w${i}"><stop offset="0" stop-color="${c}" stop-opacity=".85"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient><circle cx="${x}" cy="${y}" r="${R}" fill="url(#${uid}w${i})"/>`; return `<rect width="120" height="180" fill="${P.p}"/>${b(30 + r(0) * 60, 30 + r(8) * 30, 52, P.m, 0)}${b(80 - r(4) * 40, 80 + r(12) * 20, 44, P.x, 1)}${b(20 + r(16) * 80, 60 + r(20) * 40, 36, P.l, 2)}`; }
+    default: return `<rect width="120" height="180" fill="${P.p}"/><rect width="34" height="180" fill="${P.d}"/><rect x="34" width="2.2" height="180" fill="${P.g}"/><rect x="${94 - r(0) * 10}" y="12" width="12" height="12" fill="${P.x}"/><rect x="${108 - r(0) * 10}" y="12" width="5" height="12" fill="${P.m}"/>`;   // band
+  }
+}
+function bookTopic(o) { const it = ITEMS[o.id]; if (it && it.board) return it.board; return o.cat && o.cat !== "其他" ? o.cat : "综合"; }
+function bookSrc(o) {
+  if (o.kind === "short" || (!isUser(o.id) && AMAP[o.id] && !AMAP[o.id].user)) return "短篇导读";
+  const it = ITEMS[o.id]; if (it) { const pub = pubName(it); if (pub && srcType(it) !== "ted") return pub; }
+  return (SRCT[o.st] || SRCT.mine)[0];
+}
+function book(o) {
+  const cat = o.cat && CATCOL[o.cat] ? o.cat : "其他", h = uHash((o.id || "") + "|" + (o.title || "")), t = o.tpl || bookTpl(h), P = bookPal(cat, h), uid = "bk" + h.toString(36) + t.slice(0, 2);
+  const txt = o.mini ? "" : `<span class="bkx"><em class="bkc">${esc(bookTopic(o))}</em><b class="bkt"${/^[\x00-\x7F]*$/.test(o.title || "") ? ' lang="en"' : ""}>${esc(o.title || "")}</b><i class="bks">${esc(bookSrc(o))}</i></span>`;
+  return `<span class="bk t-${t}${o.mini ? " mini" : ""}${o.cls ? " " + o.cls : ""}" style="--bd:${P.d};--bm:${P.m};--bl:${P.l};--bp:${P.p};--bx:${P.x};--bgo:${P.g}" aria-hidden="true"><svg viewBox="0 0 120 180" preserveAspectRatio="xMidYMid slice">${bookArt(t, P, h, uid)}</svg>${txt}${o.badge ? `<span class="bkbadge ${o.badge[1] || ""}">${o.badge[0]}</span>` : ""}</span>`;
+}
+/* 旧版缩略封面统一换成同一套书本封面（小图不印字） */
+function cover(o) { return book(Object.assign({}, o, { mini: !o.big, cls: "cv" + (o.big ? " big" : "") })); }
+function coverPick() {
+  const cur = S.set.cover || "auto", tt = ["The Art of Slow Reading", "A Short History of Glass", "Why We Sleep", "On Liberty", "The Moon and the Sea", "Notes on Attention"];
+  const demo = (k, i) => book({ id: "demo" + k + i, title: tt[i % tt.length], cat: CATS[(i * 3) % CATS.length], st: "ted", tpl: k === "auto" ? COVER_T[(i * 2 + 1) % 6] : k });
+  sheet(`<div class="t"><b>书架封面</b><div class="faint" style="font-size:12px">每本书的颜色和图案都由书名决定，这里选版式</div></div>`,
+    `<div class="cvpick">${COVERS.map(([k, n, d], i) => `<button class="cvp ${cur === k ? "on" : ""}" data-act="coverset" data-k="${k}" aria-pressed="${cur === k}"><span class="cvdemo">${k === "auto" ? [0, 1, 2].map(j => demo("auto", j)).join("") : demo(k, i) + demo(k, i + 3)}</span><b>${n}</b><em>${d}</em></button>`).join("")}</div>`, { kind: "float wide" });
+}
+
+/* ---------- 今日 ---------- */
+function todayTasks() {
+  const T = [], a = S.cur.art && AMAP[S.cur.art] ? AMAP[S.cur.art] : null, wd = Math.max(0, weekDay()), k = todayK();
+  if (a) {
+    if (isDone(a.id)) T.push({ ok: 1, ic: "book", t: "本周精读已读完", d: a.title, act: `data-act="read" data-id="${a.id}"` });
+    else if (hasTR(a.id)) {
+      const X = TX(a.id), n = X.mods.length, md = new Set((S.mdone || {})[a.id] || []), today = Math.min(n - 1, Math.floor(Math.min(6, wd) * n / 6));
+      let tg = -1; for (let i = 0; i <= today; i++) if (!md.has(i)) { tg = i; break; }
+      if (tg >= 0) T.push({ ic: "book", t: `精读第 ${tg + 1} 部分`, d: a.title, p: modProg(a.id, tg), act: `data-act="readmod" data-id="${a.id}" data-i="${tg + 1}"` });
+      else if (md.size >= n) T.push({ ic: "book", t: "做完测验，完成本周精读", d: a.title, act: `data-act="read" data-id="${a.id}"` });
+      else T.push({ ok: 1, ic: "book", t: "今天的精读部分已读完", d: `${md.size}/${n} 部分 · 想多读可以继续`, act: `data-act="read" data-id="${a.id}"` });
+    } else T.push({ ic: "book", t: "读本周精读", d: a.title, p: progOf(a.id), act: `data-act="read" data-id="${a.id}"` });
+  } else T.push({ ic: "book", t: "选一篇本周精读", d: "到书架的「精读」里点一本", act: `data-act="go" data-v="jing"` });
+  const sd = S.done.find(d => !isUser(d.a) && d.d === k && AMAP[d.a]), sh = ARTS.find(x => !isDone(x.id));
+  if (sd) T.push({ ok: 1, ic: "lib", t: "今日短篇已读完", d: AMAP[sd.a].title, act: `data-act="read" data-id="${sd.a}"` });
+  else if (sh) T.push({ ic: "lib", t: "读一篇短篇", d: sh.title + " · 约 " + sh.words + " 词", p: progOf(sh.id), act: `data-act="read" data-id="${sh.id}"` });
+  const due = dueCards().length, nv = Object.keys(VOC).length, rv = Object.values(VOC).some(v => v.rv === k);
+  if (due) T.push({ ic: "mem", t: `复习 ${due} 个单词`, d: "认词 → 原句填空 → 拼写，按遗忘曲线安排", act: `data-act="homeflash"` });
+  else if (nv) T.push({ ok: 1, ic: "mem", t: rv ? "今天的单词已复习" : "今天没有待复习的单词", d: `记忆库共 ${nv} 个单词`, act: `data-act="tab" data-v="review"` });
+  const tm = tmS(), goal = Math.max(5, (tm.plan && tm.plan.mins) || 30), mins = Math.floor((tm.day[k] || 0) / 60);
+  T.push({ ok: mins >= goal ? 1 : 0, ic: "timer", t: `阅读 ${goal} 分钟`, d: mins >= goal ? `今天已读 ${mins} 分钟，目标达成` : `今天已读 ${mins} 分钟，还差 ${goal - mins} 分钟`, p: mins / goal, act: `data-act="timer"` });
+  [1, 2].forEach(n => { const un = n === 1 ? 2 : 5; if (a && wd >= un && !examTaken(n)) T.push({ ic: "exam", t: `本周第 ${n} 次考试已开放`, d: "约 10 题，来自你点学过的词和句子", act: `data-act="exam" data-n="${n}"` }); });
+  return T;
+}
+function taskCardHTML() {
+  const T = todayTasks(), done = T.filter(x => x.ok).length;
+  return `<div class="panel tcard2" id="s-task"><div class="tch"><div><b>今日任务</b><span>${done === T.length ? "全部完成，今天辛苦了" : `还剩 ${T.length - done} 项`}</span></div>${ring(done / T.length, 46, done + "<small>/" + T.length + "</small>")}</div>
+  <div class="ilist flat">${T.map(x => `<button class="irow task ${x.ok ? "ok" : ""}" ${x.act}><span class="tk${!x.ok && x.p > 0 ? " tkp" : ""}">${x.ok ? I.check : x.p > 0 ? `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity=".35"/><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="${(62.8 * Math.min(1, x.p)).toFixed(1)} 62.8" transform="rotate(-90 12 12)"/></svg>` : ""}</span><span class="ir"><b>${esc(x.t)}</b><span>${esc(x.d || "")}</span></span>${x.ok ? "" : `<span class="ich">${I.chev}</span>`}</button>`).join("")}</div></div>`;
+}
+function pushCardHTML(a) {
+  const wd = Math.max(0, weekDay()), q = queue();
+  if (!a) return `<div class="panel pcard empty0" id="s-push"><div class="pcvs" aria-hidden="true">${["科技", "哲学", "历史"].map((c, i) => book({ id: "shelf" + i, title: "", cat: c, st: "ted", mini: 1 })).join("")}</div>
+    <div class="pct"><span class="eyb">本周精读</span><h3>还没有本周精读</h3><p class="muted">从书架挑一篇，或者导入新的英文材料。设为本周精读后，会自动拆成几部分，按一周计划读完。</p>
+    <div class="row"><button class="btn" data-act="go" data-v="jing">去书架选一篇</button>${homeDiscHTML()}</div>
+    ${q.length ? `<div class="topics" style="margin-top:10px">${q.slice(0, 6).map(id => `<button class="topic" data-act="setpush" data-id="${id}">${esc(ITEMS[id].title)}</button>`).join("")}</div><div class="faint" style="font-size:11.5px;margin-top:6px">点一篇即设为本周精读</div>` : ""}</div></div>`;
+  const p = progOf(a.id), done = isDone(a.id), T = TR[a.id], X = TX(a.id), im = ITEMS[a.id] || {};
+  return `<div class="panel pcard" id="s-push"><button class="pcv" data-act="read" data-id="${a.id}" aria-label="${esc(a.title)}">${book({ id: a.id, title: a.title, cat: a.cat, st: im.id ? srcType(im) : "ted" })}</button>
+    <div class="pct"><span class="eyb">本周精读 · 第 ${jingDone().length + (done ? 0 : 1)} 篇</span><h3>${esc(a.title)}</h3>
+      <span class="muted pmeta">${a.ted.speaker ? esc(a.ted.speaker) + " · " : ""}${T ? T.words + " 词 · " + X.mods.length + " 部分" : ""}${T && T.audio ? " · 原声" : ""}</span>
+      <div class="pbar"><i style="width:${Math.round(p * 100)}%"></i></div><span class="pnum num">${done ? "已读完" : Math.round(p * 100) + "%"}${!done && T ? " · 约 " + Math.max(1, Math.round(T.words * (1 - p) / 180)) + " 分钟读完" : ""}</span>
+      <div class="row">${done ? `<button class="btn ghost" data-act="read" data-id="${a.id}">再读一遍</button><button class="btn" data-act="go" data-v="jing">选下一篇</button>` : `<button class="btn" data-act="read" data-id="${a.id}">${p > 0 ? "继续精读" : "开始精读"}</button>${T && T.audio ? `<button class="btn ghost" data-act="go" data-v="practice" data-a="s-listen">${I.ear}原声</button>` : FULL ? `<button class="btn ghost" data-act="homeaudio">${I.ear}加原声</button>` : ""}`}</div></div>
+    ${S.cur.ext ? `<div class="pnote">本篇已延期 ${S.cur.ext} 周，保持节奏就好。</div>` : ""}
+    ${!done && hasTR(a.id) ? `<div class="fold ${FOLD.has("s-plan") ? "open" : ""}"><button class="foldh" data-act="fold" data-k="s-plan" aria-expanded="${FOLD.has("s-plan")}"><b>本周计划</b><span class="muted">${new Set((S.mdone || {})[a.id] || []).size}/${X.mods.length} 部分 · 本周第 ${wd + 1} 天</span><span class="ich">${I.chev}</span></button><div class="foldb">${planHTML(a, wd, done)}${weekDaysHTML()}</div></div>` : ""}</div>`;
+}
+function weekReadsHTML() {
+  const R = wkRange(), L = seenList("all").filter(x => x.l >= R.t0), sd = parseD(R.s), ed = parseD(R.e);
+  return `<div class="sec" id="s-wk"><div class="sechead"><h2>本周读物</h2><span class="muted" style="font-size:12.5px">${sd.getMonth() + 1}月${sd.getDate()}日–${ed.getMonth() + 1}月${ed.getDate()}日 · ${L.length} 篇</span></div>
+  ${L.length ? `<div class="shbooks wk">${L.map(x => bookItem(x.id, { when: x })).join("")}</div>` : `<div class="empty noill">本周翻开过的精读和短篇都会摆在这里。</div>`}</div>`;
+}
+function examCardHTML() {
+  const wd = Math.max(0, weekDay()), has = !!(S.cur.art && AMAP[S.cur.art]);
+  const row = n => { const tk = examTaken(n), un = n === 1 ? 2 : 5; return `<div class="irow"><span class="itile" style="--t:${n === 1 ? "#2F7BD9" : "#7552A3"}">${I.exam}</span><span class="ir"><b>第 ${n} 次周考</b><span>${tk ? `得分 ${tk.sc}/${tk.tot}` : wd >= un ? "已开放 · 约 10 题" : `本周第 ${un + 1} 天开放 · 还有 ${un - wd} 天`}</span></span>${tk ? `<span class="tag ${tk.sc === tk.tot ? "g" : ""}">${tk.sc === tk.tot ? "满分" : "已完成"}</span>` : wd >= un ? examBtn(n, tk, wd) : `<span class="tag lock">未开放</span>`}</div>`; };
+  return `<div class="sec" id="s-exam"><div class="sechead"><h2>本周考试</h2><button class="linkbtn" data-act="go" data-v="review" data-a="s-week">成绩记录</button></div>
+  <div class="ilist">${has ? row(1) + row(2) : `<div class="irow"><span class="itile" style="--t:#8E8E93">${I.exam}</span><span class="ir"><b>周考</b><span>设好本周精读后，第 3 天和第 6 天各开放一次</span></span></div>`}
+  <button class="irow" data-act="exam" data-n="prac"><span class="itile" style="--t:#3A9E5C">${I.spark}</span><span class="ir"><b>随时练习</b><span>题型相同、不限次数，适合考前热身</span></span><span class="ich">${I.chev}</span></button></div></div>`;
+}
+function footHTML() {
+  const st = streak(), lv = levelOf(S.xp), m = multOf(st), tm = tmS(), hm = heatmap(26), nx = [3, 7, 14, 30].find(x => x > st);
+  return `<div class="sec" id="s-foot"><div class="sechead"><h2>学习足迹</h2><button class="linkbtn" data-act="go" data-v="reward">成就</button></div>
+  <div class="panel footp">
+    <div class="fstats">
+      <div class="fs"><span class="fl">${flameSVG}</span><b class="num">${st}</b><span>连续天数</span></div>
+      <div class="fs"><b class="num">${fmtMin(Math.max(tm.tot || 0, Object.values(tm.day || {}).reduce((x, y) => x + y, 0))).replace(/ /, "<small>") + "</small>"}</b><span>累计学习</span></div>
+      <div class="fs"><b class="num">${Object.keys(VOC).length}</b><span>点学单词</span></div>
+      <div class="fs"><b class="num">${Object.keys(SEN).length}</b><span>分析句子</span></div>
+    </div>
+    ${weekDots()}
+    <div class="flv">${ring(lv.next ? (S.xp - lv.base) / (lv.next - lv.base) : 1, 44, "Lv." + lv.i, "gold")}<div><b>${esc(lv.name)}</b><span class="muted num">${S.xp} XP${lv.next ? " · 距下一级 " + (lv.next - S.xp) : " · 满级"} · 奖励 ×${m}${nx ? "（再 " + (nx - st) + " 天升级）" : ""}</span></div><div class="fdone"><b class="num">${jingDone().length}</b><span>精读</span><b class="num">${shortDone().length}</b><span>短篇</span></div></div>
+    <div class="heatwrap"><div class="row" style="justify-content:space-between"><b style="font-size:13.5px">近半年</b><span class="muted" style="font-size:12px">${hm.act} 天${hm.mins ? " · " + hm.mins + " 分钟" : ""}</span></div>${hm.html}<div class="heatlg"><span>少</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>多</span></div></div>
+  </div></div>`;
+}
+function nextPushHTML(a) {
+  if (!a) return "";
+  const wd = Math.max(0, weekDay()), q = queue(), can = wd >= 4;
+  return `<div class="sec" id="s-next"><div class="sechead"><h2>下周推送</h2><span class="muted" style="font-size:12px">${can ? "现在可以选择" : "本周最后 3 天开放（还有 " + Math.max(0, 4 - wd) + " 天）"}</span></div>
+  <div class="panel">${q.length ? `<div class="muted" style="font-size:13px">${S.nextPick && ITEMS[S.nextPick] ? "已选：<b>" + esc(ITEMS[S.nextPick].title) + "</b>，下周自动推送。" : "从书架里选一篇作为下周推送；不选则按导入顺序推送。"}</div>
+    <div class="topics">${q.map(id => `<button class="topic ${S.nextPick === id ? "on" : ""}" data-act="nextpick" data-id="${id}" ${can ? "" : "disabled"}>${esc(ITEMS[id].title)}</button>`).join("")}</div>` : `<div class="muted" style="font-size:13px">书架里没有待读的精读。导入或发现新文章后，下周会自动推送。</div>`}</div></div>`;
+}
+function vHome() {
+  const a = S.cur.art && AMAP[S.cur.art] ? AMAP[S.cur.art] : null, now = new Date();
+  return `<div class="lt"><span class="ltd">${now.getMonth() + 1}月${now.getDate()}日 星期${"日一二三四五六"[now.getDay()]}</span><h1>今日</h1></div>${installCard()}
+  <div class="homegrid"><div class="hcol">${taskCardHTML()}${pushCardHTML(a)}${weekReadsHTML()}</div><div class="hcol">${examCardHTML()}${footHTML()}${nextPushHTML(a)}</div></div>`;
+}
+
+/* ---------- 书架 ---------- */
+function bookItem(id, o = {}) {
+  const a = AMAP[id]; if (!a) return "";
+  const user = isUser(id), it = ITEMS[id] || {}, p = progOf(id), d = isDone(id), cur = id === S.cur.art, ab = S.abandoned.includes(id), nx = id === S.nextPick;
+  const badge = d ? [I.check, "ok"] : null;
+  const cap = o.when ? `${user ? "精读" : "短篇"} · ${d ? "已读完" : Math.round(p * 100) + "%"}` : d ? "已读完" : cur ? "本周 · " + Math.round(p * 100) + "%" : ab ? "已放弃 · " + Math.round(p * 100) + "%" : p > 0 ? "已读 " + Math.round(p * 100) + "%" : user ? "未读" : "约 " + a.words + " 词";
+  return `<button class="bitem" data-act="${user ? "jingopen" : "read"}" data-id="${id}" aria-label="${esc(a.title)}">${book({ id, title: a.title, cat: a.cat, st: user ? srcType(it) : "ted", kind: user ? "jing" : "short", badge })}
+  <span class="bcap">${o.when ? `<span class="bwhen">${whenLabel(o.when.l, 1)}</span>` : ""}<span class="num ${!o.when && (cur || nx) && !d ? "hot" : ""}">${!o.when && nx && !d && !cur ? "下周 · " + cap : cap}</span></span><i class="bbar"><i style="width:${Math.round(p * 100)}%"></i></i></button>`;
+}
+function shelfGroups(tab) {
+  if (tab === "short") return CATS.map(c => ({ k: "c:" + c, n: c, c: CATCOL[c][0], ids: ARTS.filter(a => a.cat === c).map(a => a.id) })).filter(g => g.ids.length);
+  const items = Object.values(ITEMS).sort((x, y) => y.at - x.at);
+  if (SHELF.by === "top") { const cs = {}; items.forEach(m => { const c = (AMAP[m.id] || {}).cat || "其他", key = m.board && c === "其他" ? m.board : c; (cs[key] = cs[key] || []).push(m.id); }); return Object.keys(cs).sort((a, b) => cs[b].length - cs[a].length).map(c => ({ k: "t:" + c, n: c === "其他" ? "综合" : c, c: (CATCOL[c] || CATCOL["其他"])[0], ids: cs[c] })); }
+  return SRC_ORDER.map(t => ({ k: "s:" + t, n: SRCT[t][0], c: SRCT[t][1], ids: items.filter(m => srcType(m) === t).map(m => m.id) })).filter(g => g.ids.length);
+}
+function vShelf() {
+  const tab = SHELF.tab === "short" ? "short" : "jing", nItems = Object.keys(ITEMS).length;
+  const head = `<div class="lt ltrow"><h1>书架</h1><button class="iconbtn ltbtn" data-act="coverpick" aria-label="书架封面样式" title="封面样式">${I.palette}</button></div>
+  <div class="seg wide shseg" role="tablist"><button role="tab" class="${tab === "jing" ? "on" : ""}" data-act="shtab" data-x="jing" aria-selected="${tab === "jing"}">精读 <span class="num faint">${nItems}</span></button><button role="tab" class="${tab === "short" ? "on" : ""}" data-act="shtab" data-x="short" aria-selected="${tab === "short"}">短篇 <span class="num faint">${ARTS.length}</span></button></div>`;
+  if (tab === "jing" && !FULL) return head + `<div class="fullcta"><div>精读需要在 App 版中导入内容。</div>${PWA_URL ? `<a class="btn" href="${PWA_URL}" target="_blank" rel="noopener">打开 App 版</a>` : ""}</div>`;
+  if (tab === "jing" && !nItems) return head + `<div class="empty">书架上还没有精读。点右上角的放大镜「发现文章」，或在「⋯」里「手动导入」，导入的文章会按来源和主题摆在这里。<button class="btn" data-act="go" data-v="disc" style="margin-top:6px">${I.find}发现文章</button></div>`;
+  const G = shelfGroups(tab);
+  if (SHELF.open) {
+    const g = G.find(x => x.k === SHELF.open);
+    if (g) return head + `<div class="bdh"><button class="linkbtn bdback" data-act="back">${I.back}全部板块</button></div><div class="bdt"><i class="sdot" style="--h:${g.c}"></i><h2>${esc(g.n)}</h2><span class="muted num">${g.ids.length} 本</span></div><div class="shgrid">${g.ids.map(id => bookItem(id)).join("")}</div>`;
+    SHELF.open = null;
+  }
+  const ids = G.flatMap(g => g.ids), dn = ids.filter(isDone).length;
+  const sub = tab === "jing" ? `<div class="shsub"><div class="seg sm"><button class="${SHELF.by === "src" ? "on" : ""}" data-act="shby" data-x="src">按来源</button><button class="${SHELF.by === "top" ? "on" : ""}" data-act="shby" data-x="top">按主题</button></div><span class="muted num">${ids.length} 本 · 读完 ${dn}</span></div>`
+    : `<div class="shsub"><span class="muted" style="font-size:12.5px">20 篇约 250 词的原创短文，围绕 20 场 TED 演讲的主题写成，读完做小测验得主题卡</span><span class="muted num">读完 ${dn}/${ids.length}</span></div>`;
+  return head + sub + `<div class="shrows">` + G.map(g => `<section class="shrow${g.ids.length >= 3 ? " full" : ""}"><button class="shh" data-act="shelfopen" data-k="${esc(g.k)}"><i class="sdot" style="--h:${g.c}"></i><b>${esc(g.n)}</b><span class="num">${g.ids.length}</span><span class="shall">全部${I.chev}</span></button><div class="shbooks">${g.ids.map(id => bookItem(id)).join("")}</div></section>`).join("") + `</div>`;
+}
+
+/* ---------- 复习 ---------- */
+function masteryDots(b) { let s = ""; for (let i = 1; i <= SRS_MAX; i++) s += `<i class="${i <= (b || 0) ? "on" : ""}"></i>`; return `<span class="mdots" title="熟练度 ${b || 0}/${SRS_MAX}">${s}</span>`; }
+function foldHead(k, ic, col, title, n, prev) { const o = FOLD.has(k); return `<button class="foldh big" data-act="fold" data-k="${k}" aria-expanded="${o}"><span class="itile" style="--t:${col}">${ic}</span><span class="ir"><b>${title} <span class="num faint">${n}</span></b><span class="fprev">${prev}</span></span><span class="ich">${I.chev}</span></button>`; }
+function vMem() {
+  const all = Object.values(VOC), vs = all.filter(v => lx(v.k));
+  if (FULL && !DICT && all.length > vs.length) { ensureDict().then(() => { if (VIEW === "review" && REVIEW_TAB === "mem" && !FL) render(); }).catch(() => {}); return `<div class="empty">正在载入词典…</div>`; }
+  vs.sort(MEMSORT === "az" ? (a, b) => a.k.localeCompare(b.k) : MEMSORT === "freq" ? (a, b) => b.n - a.n : (a, b) => b.l - a.l);
+  const ss = Object.entries(SEN).filter(([, v]) => AMAP[v.a] && (v.m !== "t" || hasTR(v.a))).sort((a, b) => b[1].l - a[1].l);
+  const lvl = v => (v.box || 0) === 0 ? "new" : (v.box || 0) >= 5 ? "ok" : "mid", cnt = { new: 0, mid: 0, ok: 0 }; vs.forEach(v => cnt[lvl(v)]++);
+  const wl = MEM_F === "all" ? vs : vs.filter(v => lvl(v) === MEM_F);
+  const wPrev = vs.length ? vs.slice(0, 6).map(v => esc(lx(v.k).w)).join("、") + (vs.length > 6 ? " …" : "") : "阅读时点击生词，会自动收进这里";
+  const sPrev = ss.length ? esc((getS(ss[0][1].a, ss[0][1].s, ss[0][1].m) || {}).en || "").slice(0, 60) + "…" : "双击或长按句子里的单词，整句解析会保存在这里";
+  return `<div class="fold grp ${FOLD.has("s-words") ? "open" : ""}" id="s-words">${foldHead("s-words", I.mem, "#2F7BD9", "单词", vs.length, wPrev)}<div class="foldb">
+    ${vs.length ? `<div class="memtools"><div class="seg sm"><button class="${MEMSORT === "recent" ? "on" : ""}" data-act="msort" data-m="recent">最近</button><button class="${MEMSORT === "freq" ? "on" : ""}" data-act="msort" data-m="freq">次数</button><button class="${MEMSORT === "az" ? "on" : ""}" data-act="msort" data-m="az">A–Z</button></div>
+      <div class="mfil">${[["all", "全部", vs.length], ["new", "新词", cnt.new], ["mid", "学习中", cnt.mid], ["ok", "已掌握", cnt.ok]].map(([k, n, c]) => `<button class="${MEM_F === k ? "on" : ""}" data-act="mfil" data-k="${k}">${n} <span class="num">${c}</span></button>`).join("")}</div></div>
+    <div class="ilist flat words">${wl.map(v => { const L = lx(v.k); return `<button class="irow word" data-act="memword" data-k="${esc(v.k)}"><span class="ir"><b>${esc(L.w)} <span class="ph">/${esc(L.ph)}/</span></b><span>${esc((L.tr[0] || "").slice(0, 40))}</span><span class="wsrc">${esc(AMAP[v.a] ? AMAP[v.a].titleZh : v.src === "exam" ? "考试错题" : "")}${AMAP[v.a] || v.src === "exam" ? " · " : ""}查过 ${v.n} 次</span></span>${masteryDots(v.box)}</button>`; }).join("") || `<div class="irow"><span class="ir"><span>这一类还没有单词</span></span></div>`}</div>` : `<div class="empty noill">阅读时点击不认识的单词，它们会自动收进这里。</div>`}</div></div>
+  <div class="fold grp ${FOLD.has("s-sents") ? "open" : ""}" id="s-sents">${foldHead("s-sents", I.chat || I.doc, "#3A9E5C", "句子", ss.length, sPrev)}<div class="foldb">
+    ${ss.length ? `<div class="ilist flat sents">${ss.map(([id, v]) => { const s = getS(v.a, v.s, v.m); if (!s) return ""; return `<button class="irow sent2" data-act="memsent" data-a="${v.a}" data-s="${v.s}" data-m="${v.m || ""}"><span class="ir"><b class="sen">${esc(s.en)}</b>${s.zh && !s.zhPara ? `<span>${esc(s.zh)}</span>` : ""}<span class="wsrc">${esc(AMAP[v.a].titleZh)}${v.m === "t" ? " · 精读全文" : ""}</span></span><span class="ich">${I.chev}</span></button>`; }).join("")}</div>` : `<div class="empty noill">双击或长按句子中的单词，句子解析会保存在这里。</div>`}</div></div>`;
+}
+function vReview() {
+  const due = dueCards().length, nv = Object.keys(VOC).length, tab = REVIEW_TAB, k = todayK(), rvd = Object.values(VOC).filter(v => v.rv === k).length;
+  const hero = `<div class="panel rvhero" id="s-flash">${ring(due + rvd ? rvd / (due + rvd) : 1, 64, due + "<small>个</small>")}<div class="rvt"><b>${due ? "今日待复习 " + due + " 个" : nv ? "今天的复习完成了" : "还没有生词"}</b><span>${due ? "按 1、3、7、14、30 天的间隔再出现，越熟越难：认词 → 原句填空 → 拼写" : nv ? (rvd ? "今天已复习 " + rvd + " 个，明天再来" : "明天会有新的单词到期") : "阅读时点击不认识的单词，会自动加入复习"}</span></div><button class="btn" data-act="flash" ${due ? "" : "disabled"}>开始复习</button></div><div id="flashbox"></div>`;
+  return `<div class="lt"><h1>复习</h1></div>${hero}
+  <div class="seg wide rvseg" role="tablist"><button role="tab" data-act="rtab" data-x="mem" class="${tab === "mem" ? "on" : ""}" aria-selected="${tab === "mem"}">记忆库</button><button role="tab" data-act="rtab" data-x="ai" class="${tab === "ai" ? "on" : ""}" aria-selected="${tab === "ai"}">AI 复习</button><button role="tab" data-act="rtab" data-x="exam" class="${tab === "exam" ? "on" : ""}" aria-selected="${tab === "exam"}">考试</button></div>
+  <div class="rvbody rv-${tab}">${tab === "mem" ? vMem() : tab === "ai" ? vAIRev() : vExam()}</div>`;
+}
+function vExam() {
+  const wd = Math.max(0, weekDay()), hist = S.exams.slice().reverse().slice(0, 30), jd = jingDone().length, finalOpen = jd >= 20;
+  const row = n => { const tk = examTaken(n), un = n === 1 ? 2 : 5; return `<div class="irow"><span class="itile" style="--t:${n === 1 ? "#2F7BD9" : "#7552A3"}">${I.exam}</span><span class="ir"><b>第 ${n} 次周考</b><span>${tk ? `得分 ${tk.sc}/${tk.tot}` : wd >= un ? "已开放 · 约 10 题" : `本周第 ${un + 1} 天开放`}</span></span>${tk ? `<span class="tag ${tk.sc === tk.tot ? "g" : ""}">${tk.sc}/${tk.tot}</span>` : wd >= un ? examBtn(n, tk, wd) : `<span class="tag lock">未开放</span>`}</div>`; };
+  return `<div class="sec" id="s-week" style="margin-top:4px"><div class="sechead"><h3>本周考试</h3><span class="muted" style="font-size:12px">题目来自点学过的词、分析过的句子和本周文章</span></div>
+  <div class="ilist">${row(1)}${row(2)}<div class="irow" id="s-prac"><span class="itile" style="--t:#3A9E5C">${I.spark}</span><span class="ir"><b>随时练习</b><span>不限次数，只给少量经验，适合考前热身</span></span><button class="btn sm ghost" data-act="exam" data-n="prac">练习</button></div></div></div>
+  <div class="sec" id="s-final"><div class="sechead"><h3>终极考试</h3><span class="muted num" style="font-size:12px">精读 ${Math.min(jd, 20)}/20</span></div>
+  <div class="panel finalp">${S.final && S.final.pass ? `<div class="row"><span class="tag g">已通过 ${S.final.sc}/${S.final.tot}</span><button class="btn sm gold" data-act="cert">下载证书</button></div>` : `<div class="muted" style="font-size:13px">完成 20 篇精读后开放，20 题覆盖精读与短篇，80% 及格；通过可获得终极奖励与结业证书。</div><div class="bar gold" style="margin-top:10px"><i style="width:${Math.min(100, jd * 5)}%"></i></div><div class="row" style="margin-top:10px"><button class="btn gold" data-act="exam" data-n="final" ${finalOpen ? "" : "disabled"}>${finalOpen ? "开始终极考试" : "还差 " + (20 - jd) + " 篇精读"}</button></div>`}</div></div>
+  <div class="sec" id="s-hist"><div class="sechead"><h3>成绩记录</h3></div>
+  ${hist.length ? `<div class="ilist">${hist.map(e => `<div class="irow"><span class="ir"><b>${e.prac ? "练习" : e.n === 9 ? "终极考试" : "第 " + e.n + " 次周考"}</b><span class="num">${e.d}</span></span><span class="escore num ${e.sc === e.tot ? "full" : ""}">${e.sc}<small>/${e.tot}</small></span></div>`).join("")}</div>` : '<div class="empty noill">还没有考试记录</div>'}</div>`;
+}
+
+/* ---------- 听说 ---------- */
+function vPractice() {
+  if (!PR_ID || !AMAP[PR_ID]) PR_ID = S.cur.art && AMAP[S.cur.art] ? S.cur.art : ARTS[0].id;
+  if (PR_SRC == null || (PR_SRC === "t" && !hasTR(PR_ID)) || isUser(PR_ID)) PR_SRC = hasTR(PR_ID) ? "t" : "i";
+  const a = AMAP[PR_ID], L = prList(), T = PR_SRC === "t" ? TR[PR_ID] : null, live = !!(T && T.audio), it = ITEMS[PR_ID] || {};
+  if (PR_SI >= L.length) PR_SI = 0;
+  const X = T ? TX(PR_ID) : null, playing = AUD.el && !AUD.el.paused && AUD.aid === PR_ID;
+  const sel = `<select id="prsel" data-act="prsel" aria-label="换一篇">${Object.keys(ITEMS).length ? `<optgroup label="精读">${Object.values(ITEMS).sort((x, y) => y.at - x.at).map(x => `<option value="${x.id}" ${x.id === PR_ID ? "selected" : ""}>${esc(x.title)}${TR[x.id] && TR[x.id].audio ? " · 原声" : ""}</option>`).join("")}</optgroup>` : ""}<optgroup label="短篇">${ARTS.map(x => `<option value="${x.id}" ${x.id === PR_ID ? "selected" : ""}>${esc(x.titleZh)}</option>`).join("")}</optgroup></select>`;
+  return `<div class="lt"><h1>听说</h1></div>
+  <div class="panel npcard">${book({ id: PR_ID, title: a.title, cat: a.cat, st: isUser(PR_ID) ? srcType(it) : "ted", cls: "npcv" })}
+    <div class="npt"><span class="eyb">${isUser(PR_ID) ? "精读" : "短篇"} · ${live ? "现场原声" : "设备朗读"} · ${L.length} 句</span><b>${esc(a.title)}</b>
+      <label class="npsel">${I.swap}<span>换一篇</span>${sel}</label></div>
+    ${isUser(PR_ID) ? "" : hasTR(PR_ID) ? `<div class="seg sm npsrc"><button data-act="prsrc" data-x="t" class="${PR_SRC === "t" ? "on" : ""}">演讲全文</button><button data-act="prsrc" data-x="i" class="${PR_SRC === "i" ? "on" : ""}">导读短文</button></div>` : ""}</div>
+  ${!isUser(PR_ID) && !hasTR(PR_ID) && FULL ? `<div class="note npnote"><span>导入这场演讲的全文和现场音频后，可以逐句跟听现场原声。</span><button class="btn sm" data-act="import" data-id="${PR_ID}">导入全文</button></div>` : ""}
+  ${FULL ? alnLibHTML() : ""}
+  <div class="grid2 prgrid">
+  <div class="sec" id="s-listen"><div class="sechead"><h2>听力通读</h2>${live ? `<span class="muted" style="font-size:12px">高亮跟随原声</span>` : ""}</div>
+   <div class="panel player">
+    ${live ? `<div class="pctrl"><button class="pbig" data-act="pplay" id="pplay" aria-label="播放/暂停">${playing ? I.pause : I.play}</button><span class="muted pchint">播放条在底栏上方：变速、单句循环、跟随高亮</span></div>` :
+    `<div class="pctrl"><button class="pbig" data-act="pplay" id="pplay" aria-label="播放/暂停">${I.play}</button><button class="iconbtn" data-act="pstop" aria-label="停止">${I.stop}</button>
+      <div class="seg sm"><button data-act="acc" data-a="us" class="${S.set.voice === "us" ? "on" : ""}">美式</button><button data-act="acc" data-a="uk" class="${S.set.voice === "uk" ? "on" : ""}">英式</button></div></div>
+      <label class="prate">语速<input type="range" id="rate" min="0.6" max="1.3" step="0.05" value="${S.set.rate}"><span class="num" id="ratev">${S.set.rate.toFixed(2)}</span></label>
+      <div class="faint" style="font-size:12px" id="vname"></div>`}
+    ${T && !live ? `<div class="note" style="margin:0">还没有导入现场音频，现在用设备语音朗读。<button class="linkbtn" data-act="audiopanel">导入现场原声</button></div>` : ""}
+    <div class="plist" id="plist">${L.map((s, i) => `${X && X.pStart.includes(i) && T.paras[X.flat[i].p].t != null ? `<div class="plstamp num">${fmtT(T.paras[X.flat[i].p].t)}</div>` : ""}<button class="pl" data-act="pfrom" data-i="${i}" data-g="${i}"><span class="pln num">${i + 1}</span><span>${esc(s)}</span></button>`).join("")}</div>
+    <div class="faint" style="font-size:11.5px">点任意句子从那里开始播放。${live ? "对不上时，在阅读页双击句子校准。" : "朗读使用设备内置语音，不同设备音色不同。"}</div>
+   </div></div>
+  <div class="sec" id="s-speak"><div class="sechead"><h2>口语跟读</h2></div>
+   <div class="panel player spk">
+    <div class="spnav"><button class="iconbtn" data-act="sprev" aria-label="上一句">${I.back}</button><span class="muted num" id="sidx">第 ${PR_SI + 1}/${L.length} 句</span><button class="iconbtn flip" data-act="snext" aria-label="下一句">${I.back}</button><div class="seg sm"><button data-act="sscope" data-x="s" class="${SCOPE === "s" ? "on" : ""}" id="scS">单句</button><button data-act="sscope" data-x="p" class="${SCOPE === "p" ? "on" : ""}" id="scP">整段</button></div></div>
+    <div class="sptarget" id="starget"></div>
+    <div class="spact"><button class="btn ghost" data-act="sorig">${I.vol}${live ? "原声" : "示范"}</button><button class="recbtn" data-act="srec" id="srec" aria-label="开始录音">${I.mic}<span>开始录音</span></button><label class="btn ghost upl">上传<input type="file" accept="audio/*" capture id="supload"></label></div>
+    <canvas class="wave" id="wave" width="600" height="56"></canvas>
+    <div id="sresult"></div>
+   </div></div>
+  ${FULL || !isUser(PR_ID) ? `<div class="sec">${dictPanel()}</div>` : ""}</div>`;
+}
+
+/* ---------- 我的 ---------- */
+function irow(o) {   // iOS 设置式的一行：彩色图标 + 标题 + 说明 + 右侧值/箭头
+  return `<${o.tag || "button"} class="irow${o.cls ? " " + o.cls : ""}" ${o.act || ""}><span class="itile" style="--t:${o.c}">${o.ic}</span><span class="ir"><b>${o.t}</b>${o.d ? `<span>${o.d}</span>` : ""}</span>${o.v != null ? `<span class="iv">${o.v}</span>` : ""}${o.tail != null ? o.tail : `<span class="ich">${I.chev}</span>`}</${o.tag || "button"}>`;
+}
+function histHTML() {
+  const all = seenList(HIST_F), t = todayK(), R = wkRange();
+  const grp = x => { const k = dkey(new Date(x.l)), dd = diffDays(k, t); return dd === 0 ? "今天" : dd === 1 ? "昨天" : x.l >= R.t0 || dd < 7 ? "近 7 天" : dd < 31 ? "近一个月" : "更早"; };
+  const show = HIST_ALL ? all : all.slice(0, 8), G = [];
+  show.forEach(x => { const g = grp(x); if (!G.length || G[G.length - 1][0] !== g) G.push([g, []]); G[G.length - 1][1].push(x); });
+  const yr = t.slice(0, 4), doneYr = S.done.filter(d => AMAP[d.a] && (d.d || "").slice(0, 4) === yr).slice().reverse();
+  return `<div class="sec" id="s-hist"><div class="sechead"><h2>阅读历史</h2><div class="seg sm"><button class="${HIST_F === "all" ? "on" : ""}" data-act="histf" data-k="all">全部</button><button class="${HIST_F === "jing" ? "on" : ""}" data-act="histf" data-k="jing">精读</button><button class="${HIST_F === "short" ? "on" : ""}" data-act="histf" data-k="short">短篇</button></div></div>
+  ${doneYr.length ? `<div class="yrdone"><div class="row" style="justify-content:space-between"><b>${yr} 年读完</b><span class="muted num">${doneYr.length} 篇</span></div><div class="shbooks yr">${doneYr.map(d => bookItem(d.a)).join("")}</div></div>` : ""}
+  ${all.length ? G.map(([g, L]) => `<div class="hgrp"><div class="hgt">${g}</div><div class="ilist">${L.map(x => { const a = AMAP[x.id], it = ITEMS[x.id] || {}, p = progOf(x.id); return `<button class="irow hist" data-act="read" data-id="${x.id}">${book({ id: x.id, title: a.title, cat: a.cat, st: isUser(x.id) ? srcType(it) : "ted", mini: 1, cls: "hcv" })}<span class="ir"><b>${esc(a.title)}</b><span>${isUser(x.id) ? "精读" : "短篇"} · ${isDone(x.id) ? "已读完" : "已读 " + Math.round(p * 100) + "%"}${x.s >= 60 ? " · 读了 " + fmtMin(x.s) : ""}${x.n > 1 ? " · 打开 " + x.n + " 次" : ""}</span></span><span class="iv num">${whenLabel(x.l)}</span></button>`; }).join("")}</div></div>`).join("")
+    + (all.length > 8 ? `<button class="linkbtn hmore" data-act="histall">${HIST_ALL ? "收起" : "显示全部 " + all.length + " 篇"}</button>` : "") : `<div class="empty noill">打开过的精读和短篇会按时间记在这里。</div>`}</div>`;
+}
+function vMe() {
+  const lv = levelOf(S.xp), nm = S.set.name || Cloud.name || "学习者", st = streak(), sk = SKINS.find(x => x[0] === (S.set.skin || "auto")) || SKINS[0];
+  const ai = PWA ? aiStore().list : [], aiN = ai.filter(p => p.key).length, cv = COVERS.find(x => x[0] === (S.set.cover || "auto")) || COVERS[0], tp = tmS().plan;
+  const av = PWA ? '<img src="icons/icon-192.png" alt="">' : '<span class="logo">TED</span>';
+  return `<div class="lt"><h1>我的</h1></div><div class="megrid"><div class="mcol">
+  <div class="panel mecard"><div class="mehd">${av}<div class="mei"><button class="mename" data-act="mename" aria-label="修改名字">${esc(nm)}<span>${I.pen || I.chev}</span></button><span class="muted">Lv.${lv.i} ${esc(lv.name)}</span></div></div>
+    <div class="mestat"><div><b class="num">${st}</b><span>连续天数</span></div><div><b class="num">${S.xp}</b><span>经验 XP</span></div><div><b class="num">${S.coins}</b><span>金币</span></div><div><b class="num">${jingDone().length + shortDone().length}</b><span>读完</span></div></div></div>
+  ${histHTML()}</div><div class="mcol">
+  <div class="sec" id="s-g1"><div class="sechead grph"><h3>学习与奖励</h3></div><div class="ilist">
+    ${irow({ ic: I.timer, c: "#E8892B", t: "学习计划与计时", d: `每周 ${tp.days} 天 · 每天 ${tp.mins} 分钟`, act: 'data-act="timer"' })}
+    ${irow({ ic: I.trophy, c: "#C99A2E", t: "成就奖励", d: "等级、卡片、徽章、补签", v: "Lv." + lv.i, act: 'data-act="go" data-v="reward"' })}
+    ${irow({ ic: I.flag, c: "#6E7781", t: "学习规则", d: "一周一篇、延期与换篇、连续奖励", act: 'data-act="rules"' })}</div></div>
+  <div class="sec" id="s-g2"><div class="sechead grph"><h3>AI</h3></div><div class="ilist">
+    ${PWA ? irow({ ic: I.spark, c: "#5B5BD6", t: "AI 模型与 API 接口", d: aiN ? ai.filter(p => p.key).map(p => p.name || (AI_PRESETS[p.prov] || AI_PRESETS.custom)[0]).slice(0, 3).join(" · ") : "还没有填写 API 密钥", v: aiN ? aiN + " 个" : "去设置", act: 'data-act="go" data-v="prefs" data-sec="ai"' }) : ""}
+    ${irow({ ic: I.person, c: "#9B59C9", t: "AI 学习档案", d: "水平和偏好，所有 AI 讲解都按它来", act: 'data-act="go" data-v="prefs" data-sec="aiprof"' })}</div></div>
+  <div class="sec" id="s-g3"><div class="sechead grph"><h3>外观与阅读</h3></div><div class="ilist">
+    ${irow({ ic: I.palette, c: "#D9506E", t: "主题配色", v: esc(sk[1]), act: 'data-act="skinsheet"' })}
+    ${irow({ ic: I.lib, c: "#A07A4E", t: "书架封面", v: esc(cv[1]), act: 'data-act="coverpick"' })}
+    ${irow({ ic: I.text, c: "#2F7BD9", t: "字号、字体与发音", d: `正文 ${S.set.fs}px · ${S.set.font === "serif" ? "Literata" : "系统字体"} · ${S.set.voice === "uk" ? "英式" : "美式"}`, act: 'data-act="go" data-v="prefs" data-sec="read"' })}</div></div>
+  <div class="sec" id="s-g4"><div class="sechead grph"><h3>数据与 App</h3></div><div class="ilist">
+    ${irow({ ic: I.out, c: "#2A9DB0", t: "导出 PDF / Excel", d: "单词表、句子与学习记录", act: 'data-act="go" data-v="export"' })}
+    ${irow({ ic: I.shield, c: "#3A9E5C", t: "备份与迁移", d: PWA ? "数据只存在本设备，换设备前先导出备份" : "导出 / 导入学习记录", act: 'data-act="go" data-v="prefs" data-sec="data"' })}
+    ${PWA ? irow({ ic: I.dl, c: "#6E7781", t: "检查更新", d: `当前版本 ${APP_VER}${isStandalone() ? " · 已安装到桌面" : ""}`, act: 'data-act="chkupd"' }) : ""}
+    ${PWA && !isStandalone() ? irow({ ic: I.out, c: "#6E7781", t: "安装到桌面", d: "离线可用，像 App 一样打开", act: 'data-act="install"' }) : ""}
+    ${irow({ ic: I.gear, c: "#8E8E93", t: "全部设置", act: 'data-act="go" data-v="prefs" data-sec="all"' })}</div></div></div></div>
+  <p class="faint mefoot">TED 精读 ${APP_VER} · ${PWA ? "数据保存在本设备" : Cloud.db ? "数据已云端同步" : "数据保存在本机浏览器"}</p>`;
+}
+function rulesSheet() {
+  sheet(`<div class="t"><b>学习规则</b></div>`, `<div class="rules one">
+      <div class="rule">${I.calendar}<div><b>一周一篇精读</b>自动拆成几部分，按计划几天读完，小测验通过即完成</div></div>
+      <div class="rule">${I.flag}<div><b>可以延期</b>没读完可延一周，也可以换下一篇</div></div>
+      <div class="rule">${I.swap}<div><b>换文章先"放弃"</b>本周没读完时，改学别篇要先点"放弃"，进度会保留</div></div>
+      <div class="rule">${I.exam}<div><b>每周两次考试</b>第 3 天、第 6 天开放，题目来自你点学过的词和句子</div></div>
+      <div class="rule">${I.gift}<div><b>连续越久奖励越大</b>3/7/14/30 天：经验 ×1.2/1.5/2/3，卡片更稀有；读完 20 篇开放终极考试</div></div></div>`, { kind: "float" });
+}
+function skinSheet() { sheet(`<div class="t"><b>主题配色</b><div class="faint" style="font-size:12px">选中立即生效；深色主题会让顶部状态栏也变成全屏</div></div>`, `<div class="mepop sheetsk">${skinGrid()}</div>`, { kind: "float wide" }); }
+function nameEdit() {
+  modal(`<h2>你的名字</h2><p class="muted" style="margin-top:-4px">显示在「我的」和结业证书上</p><input type="text" id="nmin2" class="txt" maxlength="20" placeholder="${esc(Cloud.name || "学习者")}" value="${esc(S.set.name || "")}" style="width:100%"><div class="acts"><button class="btn ghost" data-act="close">取消</button><button class="btn" data-act="namesave">保存</button></div>`);
+  setTimeout(() => { const i = $("#nmin2"); if (i) i.focus(); }, 60);
+}
+
+/* ---------- v1.15 点击动作 ---------- */
+function act115(act, ds, t, e) {
+  switch (act) {
+    case "shtab": SHELF.tab = ds.x; SHELF.open = null; render(); return true;
+    case "shby": SHELF.by = ds.x; render(); return true;
+    case "shelfopen": SHELF.open = ds.k; go("shelf"); return true;
+    case "coverpick": closeModal(true); coverPick(); return true;
+    case "coverset": S.set.cover = ds.k; save(); $$(".cvp").forEach(b => { b.classList.toggle("on", b.dataset.k === ds.k); b.setAttribute("aria-pressed", b.dataset.k === ds.k); }); { const y = window.scrollY; render(); window.scrollTo(0, y); } toast("书架封面：" + (COVERS.find(x => x[0] === ds.k) || [0, ""])[1]); return true;
+    case "fold": { const k = ds.k, box = t.closest(".fold"); if (FOLD.has(k)) FOLD.delete(k); else FOLD.add(k); if (box) { box.classList.toggle("open", FOLD.has(k)); t.setAttribute("aria-expanded", FOLD.has(k)); } return true; }
+    case "mfil": MEM_F = ds.k; FOLD.add("s-words"); { const y = window.scrollY; render(); window.scrollTo(0, y); } return true;
+    case "homeflash": REVIEW_TAB = "mem"; go("review"); setTimeout(startFlash, 60); return true;
+    case "histf": HIST_F = ds.k; { const y = window.scrollY; render(); window.scrollTo(0, y); } return true;
+    case "histall": HIST_ALL = !HIST_ALL; { const y = window.scrollY; render(); window.scrollTo(0, y); } return true;
+    case "rules": rulesSheet(); return true;
+    case "skinsheet": closeModal(true); skinSheet(); return true;
+    case "mename": nameEdit(); return true;
+    case "namesave": { const v = (($("#nmin2") || {}).value || "").trim().slice(0, 20); S.set.name = v; save(); closeModal(true); render(); toast(v ? "已改名为「" + v + "」" : "已恢复默认名字"); return true; }
+    case "ab-more": AUD.barx = !AUD.barx; drawBar(); return true;
+    case "ab-seekto": { const el = AUD.el; if (!el || !AUD.dur) return true; const r = t.getBoundingClientRect(), f = Math.max(0, Math.min(1, ((e.clientX || r.left) - r.left) / r.width)); el.currentTime = f * AUD.dur; if (typeof tick === "function") tick(); return true; }
+  }
+  return false;
+}
+
 /* ---------- boot ---------- */
 loadLocal(); screenMode();
 const h0 = location.hash.slice(1); if (ALIAS[h0]) { VIEW = ALIAS[h0][0]; if (h0 === "exam") REVIEW_TAB = "exam"; } else if (VIEWNAMES.has(h0) && h0 !== "imp") VIEW = h0;
+if (VIEW === "jing" || VIEW === "short") { SHELF.tab = VIEW; VIEW = "shelf"; }
 if (VIEW === "read") READ_ID = S.cur.art || ARTS[0].id;
 rollover(); render(); initCloud(); tmStart();
 })();
